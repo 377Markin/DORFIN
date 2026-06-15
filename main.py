@@ -10,6 +10,8 @@ from app.controllers.routines import router as routines_router
 from app.controllers.mesociclos import router as mesos_router
 from app.controllers.exercises import router as exercises_router
 from app.controllers.rutina_ejercicios import router as rutina_ejercicios_router
+# 1. AGREGAR ESTA IMPORTACIÓN (Mantiene la consistencia de tus otros controladores)
+from app.controllers.ai import router as ai_router
 
 # Crear todas las tablas al iniciar
 Base.metadata.create_all(engine)
@@ -41,6 +43,8 @@ app.include_router(routines_router)
 app.include_router(mesos_router)
 app.include_router(exercises_router)
 app.include_router(rutina_ejercicios_router)
+# 2. AGREGAR ESTA LÍNEA PARA INCLUIR LAS RUTAS DE LA IA
+app.include_router(ai_router)
 
 
 @app.get("/", tags=["Health"])
