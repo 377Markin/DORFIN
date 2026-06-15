@@ -14,6 +14,7 @@ import RutinaDetailPage from '@/pages/RutinaDetailPage'
 import EjercicioPage from '@/pages/EjercicioPage'
 import MesocicloPage from '@/pages/MesocicloPage'
 import PerfilPage from '@/pages/PerfilPage'
+import { EjercicioAnalisisPage } from '@/pages/EjercicioAnalisisPage' // NUEVO: Importación de la página de IA
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -48,6 +49,9 @@ function AppLayout() {
             <Route path="/rutinas/:id" element={<ProtectedRoute><RutinaDetailPage /></ProtectedRoute>} />
             <Route path="/ejercicio/:id" element={<ProtectedRoute><EjercicioPage /></ProtectedRoute>} />
             <Route path="/perfil" element={<ProtectedRoute><PerfilPage /></ProtectedRoute>} />
+            
+            {/* NUEVO: Ruta del Escáner Biomecánico Premium con IA */}
+            <Route path="/ai-analysis" element={<ProtectedRoute><EjercicioAnalisisPage /></ProtectedRoute>} />
 
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
