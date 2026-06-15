@@ -6,7 +6,8 @@ export interface Keypoint {
 }
 
 export interface FramePoseData {
-  timestamp: number;
+  left_shoulder: Keypoint;
+  right_shoulder: Keypoint;
   left_hip: Keypoint;
   right_hip: Keypoint;
   left_knee: Keypoint;
@@ -15,8 +16,6 @@ export interface FramePoseData {
   right_ankle: Keypoint;
   left_heel: Keypoint;
   right_heel: Keypoint;
-  left_shoulder: Keypoint;
-  right_shoulder: Keypoint;
 }
 
 export interface VideoAnalysisRequest {
@@ -24,14 +23,15 @@ export interface VideoAnalysisRequest {
   frames: FramePoseData[];
 }
 
+export interface AnalysisMetrics {
+  angulo_max_extension: number;
+  estabilidad_columna: 'Estable' | 'Inestable';
+}
+
 export interface AnalysisResponse {
   ejercicio: string;
-  repeticiones_detectadas: number; // Corregido también un typo aquí ('repeticiones')
+  repeticiones_detectadas: number;
   score_tecnico: string;
   feedback_premium: string;
-  metricas: {
-    angulo_max_extension?: number;
-    angulo_min_profundidad?: number;
-    estabilidad_columna: string;
-  };
+  metricas: AnalysisMetrics;
 }
