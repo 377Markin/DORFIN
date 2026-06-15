@@ -229,3 +229,4 @@ export function useGrasaCorporal() {
 
   return { getMedidas, saveMedidas, getHistorial, saveHistorial, user }
 }
+export * from './useMotionAnalyzer';
