@@ -10,6 +10,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { mesociclosApi } from '@/lib/api'
 import { useAuthStore } from '@/lib/stores/authStore'
 import { calcularGrasaCorporal, validarMedidas, type MedidasCorporales } from '@/lib/bodyfat'
+import { CampoMedidaUnificado, ModalAyudaMedida, GRUPOS_MEDIDAS, CAMPOS_OBLIGATORIOS } from '@/components/medidas'
 import { confianzaANivel, LABEL_PRECISION, COLOR_PRECISION } from '@/types'
 import type { MedidaSnapshot, User } from '@/types'
 
@@ -304,6 +305,7 @@ function BarraPrecision({ confianza, metodosActivos }: { confianza: number; meto
 
 function SheetMedidas({ semana, form, setForm, onClose, onGuardar, isPending, user, edad, cuerpoFormPrevio }: SheetMedidasProps) {
   const [avanzadosAbiertos, setAvanzadosAbiertos] = useState(false)
+  const [ayudaActiva, setAyudaActiva] = useState<string | null>(null)
 
   // Calcular medidas en tiempo real para preview y barra de precisión
   const { resultado, advertencias, metodosNombres, confianza } = useMemo(() => {
@@ -346,8 +348,10 @@ function SheetMedidas({ semana, form, setForm, onClose, onGuardar, isPending, us
       cuello, cintura, abdomen, cadera,
       hombros:         n('hombros'),
       pecho:           n('pecho'),
-      bicep_der:       n('bicep_der'),
-      bicep_izq:       n('bicep_izq'),
+      bicep_der:           n('bicep_der'),
+      bicep_izq:           n('bicep_izq'),
+      brazo_contraido_der: n('brazo_contraido_der'),
+      brazo_contraido_izq: n('brazo_contraido_izq'),
       muslo_der:       n('muslo_der'),
       muslo_izq:       n('muslo_izq'),
       pantorrilla_der: n('pantorrilla_der'),
@@ -370,7 +374,9 @@ function SheetMedidas({ semana, form, setForm, onClose, onGuardar, isPending, us
     }
   }, [form, user, edad, cuerpoFormPrevio])
 
-  const oblFaltantes = GRUPO_OBLIGATORIOS.filter(c => !form[c.key])
+  const oblFaltantes = GRUPOS_MEDIDAS
+    .find(g => g.id === 'obligatorias')?.campos
+    .filter(c => !form[c.key]) ?? []
   const puedeGuardar = oblFaltantes.length === 0
   const colorCat     = resultado ? getColorCategoria(resultado.categoria) : '#39FF14'
 
@@ -437,115 +443,134 @@ function SheetMedidas({ semana, form, setForm, onClose, onGuardar, isPending, us
             </div>
           </div>
 
-          {/* GRUPO 1 — Obligatorios */}
-          <div>
-            <div className="flex items-center gap-2 mb-2">
-              <p className="text-[10px] text-dorfin-muted uppercase tracking-widest">Obligatorios</p>
-              <span className="text-[9px] px-2 py-0.5 rounded-full bg-dorfin-green/10 text-dorfin-green border border-dorfin-green/20 font-semibold">
-                activan US Navy
-              </span>
-            </div>
-            <div className="space-y-2">
-              {GRUPO_OBLIGATORIOS.map(campo => (
-                <CampoMedida key={campo.key} campo={campo} unit="cm"
-                  form={form} setForm={setForm} advertencias={advAll} />
-              ))}
-            </div>
-          </div>
+          {/* Grupos de medidas — fuente única: GRUPOS_MEDIDAS de medidas.config.ts */}
+          {GRUPOS_MEDIDAS.map(grupo => {
+            // Determinar si el grupo es colapsable y su estado
+            const esColapsable = grupo.colapsable ?? false
+            const tieneAlgunValor = grupo.campos.some(c => form[c.key])
 
-          {/* Preview en tiempo real — aparece al completar obligatorios */}
-          <AnimatePresence>
-            {resultado && (
-              <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }}
-                className="rounded-2xl border p-4"
-                style={{ background: `${colorCat}0d`, borderColor: `${colorCat}30` }}>
-                <div className="flex items-center justify-between mb-1">
-                  <p className="text-dorfin-muted text-[10px] uppercase tracking-widest">Vista previa</p>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border"
-                    style={{ color: colorCat, borderColor: `${colorCat}50`, background: `${colorCat}15` }}>
-                    Confianza {resultado.confianza}%
-                  </span>
-                </div>
-                <div className="flex items-baseline gap-1">
-                  <span className="font-display text-4xl leading-none" style={{ color: colorCat }}>
-                    {resultado.porcentaje}
-                  </span>
-                  <span className="font-display text-xl" style={{ color: colorCat }}>%</span>
-                  <span className="text-dorfin-faint text-xs ml-2">± {resultado.margenError}%</span>
-                </div>
-                <div className="flex items-center gap-1 mt-1">
-                  <div className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: colorCat }} />
-                  <p className="text-xs font-medium" style={{ color: colorCat }}>{resultado.categoria}</p>
-                </div>
-                <p className="text-dorfin-faint text-[10px] mt-2">
-                  Métodos activos: {resultado.metodos.map(m => m.nombre).join(' · ')}
-                </p>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* GRUPO 2 — Recomendados */}
-          <div>
-            <div className="flex items-center gap-2 mb-2">
-              <p className="text-[10px] text-dorfin-muted uppercase tracking-widest">Recomendados</p>
-              <span className="text-[9px] px-2 py-0.5 rounded-full bg-dorfin-purple/10 text-dorfin-purple-light border border-dorfin-purple/20 font-semibold">
-                mejoran precisión
-              </span>
-            </div>
-            <div className="space-y-2">
-              {GRUPO_RECOMENDADOS.map(campo => (
-                <CampoMedida key={campo.key} campo={campo} unit="cm"
-                  form={form} setForm={setForm} advertencias={advAll} />
-              ))}
-            </div>
-          </div>
-
-          {/* GRUPO 3 — Avanzados (colapsado por defecto) */}
-          <div>
-            <button
-              onClick={() => setAvanzadosAbiertos(!avanzadosAbiertos)}
-              className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl border border-dorfin-border/50 bg-dorfin-surface/20 transition-colors hover:border-dorfin-border">
-              <div className="flex items-center gap-2">
-                <p className="text-[10px] text-dorfin-faint uppercase tracking-widest">Avanzados</p>
-                <span className="text-[9px] px-2 py-0.5 rounded-full bg-dorfin-surface text-dorfin-faint border border-dorfin-border/30">
-                  estructura corporal
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                {GRUPO_AVANZADOS.some(c => form[c.key]) && (
-                  <div className="w-4 h-4 rounded-full bg-dorfin-green/20 flex items-center justify-center">
-                    <Check size={8} className="text-dorfin-green" />
-                  </div>
+            return (
+              <div key={grupo.id}>
+                {esColapsable ? (
+                  /* Grupos colapsables — distales, frame, cotas */
+                  <>
+                    <button
+                      onClick={() => setAvanzadosAbiertos(!avanzadosAbiertos)}
+                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl border border-dorfin-border/50 bg-dorfin-surface/20 transition-colors hover:border-dorfin-border">
+                      <div className="flex items-center gap-2">
+                        <p className="text-[10px] text-dorfin-faint uppercase tracking-widest">{grupo.titulo}</p>
+                        {grupo.badge && (
+                          <span className="text-[9px] px-2 py-0.5 rounded-full bg-dorfin-surface text-dorfin-faint border border-dorfin-border/30">
+                            {grupo.badge}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {tieneAlgunValor && (
+                          <div className="w-4 h-4 rounded-full bg-dorfin-green/20 flex items-center justify-center">
+                            <Check size={8} className="text-dorfin-green" />
+                          </div>
+                        )}
+                        {avanzadosAbiertos
+                          ? <ChevronUp size={14} className="text-dorfin-faint" />
+                          : <ChevronDown size={14} className="text-dorfin-faint" />
+                        }
+                      </div>
+                    </button>
+                    <AnimatePresence>
+                      {avanzadosAbiertos && (
+                        <motion.div
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: 'auto', opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          className="overflow-hidden">
+                          <div className="pt-2 space-y-2">
+                            <p className="text-dorfin-faint text-[10px] px-1 leading-relaxed">
+                              {grupo.subtitulo}
+                            </p>
+                            {grupo.campos.map(campo => (
+                              <CampoMedidaUnificado
+                                key={campo.key}
+                                campo={campo}
+                                form={form}
+                                setForm={setForm}
+                                advertencias={advAll}
+                                onAyuda={setAyudaActiva}
+                                variant="semanal"
+                              />
+                            ))}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </>
+                ) : (
+                  /* Grupos siempre visibles */
+                  <>
+                    <div className="flex items-center gap-2 mb-2">
+                      <p className="text-[10px] text-dorfin-muted uppercase tracking-widest">{grupo.titulo}</p>
+                      {grupo.badge && (
+                        <span className="text-[9px] px-2 py-0.5 rounded-full bg-dorfin-green/10 text-dorfin-green border border-dorfin-green/20 font-semibold">
+                          {grupo.badge}
+                        </span>
+                      )}
+                    </div>
+                    <div className="space-y-2">
+                      {grupo.campos.map(campo => (
+                        <CampoMedidaUnificado
+                          key={campo.key}
+                          campo={campo}
+                          form={form}
+                          setForm={setForm}
+                          advertencias={advAll}
+                          onAyuda={setAyudaActiva}
+                          variant="semanal"
+                        />
+                      ))}
+                    </div>
+                  </>
                 )}
-                {avanzadosAbiertos
-                  ? <ChevronUp size={14} className="text-dorfin-faint" />
-                  : <ChevronDown size={14} className="text-dorfin-faint" />
-                }
+
+                {/* Preview de grasa después del grupo obligatorio */}
+                {grupo.id === 'obligatorias' && (
+                  <AnimatePresence>
+                    {resultado && (
+                      <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }}
+                        className="rounded-2xl border p-4 mt-3"
+                        style={{ background: `${colorCat}0d`, borderColor: `${colorCat}30` }}>
+                        <div className="flex items-center justify-between mb-1">
+                          <p className="text-dorfin-muted text-[10px] uppercase tracking-widest">Vista previa</p>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border"
+                            style={{ color: colorCat, borderColor: `${colorCat}50`, background: `${colorCat}15` }}>
+                            Confianza {resultado.confianza}%
+                          </span>
+                        </div>
+                        <div className="flex items-baseline gap-1">
+                          <span className="font-display text-4xl leading-none" style={{ color: colorCat }}>
+                            {resultado.porcentaje}
+                          </span>
+                          <span className="font-display text-xl" style={{ color: colorCat }}>%</span>
+                          <span className="text-dorfin-faint text-xs ml-2">± {resultado.margenError}%</span>
+                        </div>
+                        <div className="flex items-center gap-1 mt-1">
+                          <div className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: colorCat }} />
+                          <p className="text-xs font-medium" style={{ color: colorCat }}>{resultado.categoria}</p>
+                        </div>
+                        <p className="text-dorfin-faint text-[10px] mt-2">
+                          Métodos activos: {resultado.metodos.map(m => m.nombre).join(' · ')}
+                        </p>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                )}
               </div>
-            </button>
-            <AnimatePresence>
-              {avanzadosAbiertos && (
-                <motion.div
-                  initial={{ height: 0, opacity: 0 }}
-                  animate={{ height: 'auto', opacity: 1 }}
-                  exit={{ height: 0, opacity: 0 }}
-                  className="overflow-hidden">
-                  <div className="pt-2 space-y-2">
-                    <p className="text-dorfin-faint text-[10px] px-1 leading-relaxed">
-                      Estas medidas permiten ajustar el modelo por estructura ósea y proporcionalidad corporal.
-                      Aumentan la confianza hasta 100%.
-                    </p>
-                    {GRUPO_AVANZADOS.map(campo => (
-                      <CampoMedida key={campo.key} campo={campo} unit="cm"
-                        form={form} setForm={setForm} advertencias={advAll} />
-                    ))}
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
+            )
+          })}
 
         </div>
+
+        {/* Modal de ayuda contextual ⓘ */}
+        <ModalAyudaMedida campoKey={ayudaActiva} onClose={() => setAyudaActiva(null)} />
 
         {/* Footer fijo */}
         <div className="flex-shrink-0 px-5 pb-8 pt-3 border-t border-dorfin-border/30 space-y-2">

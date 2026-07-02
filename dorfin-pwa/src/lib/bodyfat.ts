@@ -19,8 +19,18 @@ export interface MedidasCorporales {
   // ── Capa 2: Circunferencias primarias ─────────────────────
   hombros?:     number     // cm — circunferencia mayor de hombros
   pecho?:       number     // cm — circunferencia pecho
+
+  // Brazo relajado (ISAK: "relaxed arm girth") — punto medio acromion-olécranon
+  // Alias bicep_der/izq mantenidos por retrocompatibilidad con historial existente.
   bicep_der?:   number     // cm
   bicep_izq?:   number     // cm
+
+  // Brazo contraído (ISAK: "flexed arm girth") — máxima contracción a 90°
+  // El delta relajado-contraído es indicador de masa muscular del brazo.
+  // Ref: Heymsfield SB et al. Am J Clin Nutr 1982; Martin AD et al. EJAP 1990.
+  // NOTA: No modifica el cálculo de % grasa en esta versión (Fase 1).
+  brazo_contraido_der?: number  // cm
+  brazo_contraido_izq?: number  // cm
 
   // ── Capa 3: Circunferencias secundarias ───────────────────
   muslo_der?:       number // cm

@@ -80,10 +80,10 @@ export const useWorkoutStore = create<WorkoutState>()((set, get) => ({
 
   setRestTimer: (seconds) => {
   if (restInterval) { clearInterval(restInterval); restInterval = null }
-  console.log('STORE: activando timer con', seconds, 'segundos')
+  // Timer iniciado
   set({ restTimerActive: true, restSecondsLeft: seconds })
   restInterval = setInterval(() => {
-    console.log('STORE: tick', get().restSecondsLeft)
+
       const { restSecondsLeft } = get()
       if (restSecondsLeft <= 1) {
         clearInterval(restInterval!)

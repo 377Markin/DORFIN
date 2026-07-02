@@ -202,8 +202,17 @@ export interface MedidasFormulario {
   // Recomendadas (mejoran Modelo DORFIN)
   hombros?:         number
   pecho?:           number
+
+  // Brazo relajado (ISAK: "relaxed arm girth") — punto medio acromion-olécranon
+  // Internamente almacenados como bicep_der/izq por retrocompatibilidad.
   bicep_der?:       number
   bicep_izq?:       number
+
+  // Brazo contraído (ISAK: "flexed arm girth") — máxima contracción a 90°
+  // NUEVO en Fase 1. No altera % grasa todavía — aporta métricas informativas.
+  brazo_contraido_der?: number
+  brazo_contraido_izq?: number
+
   muslo_der?:       number
   muslo_izq?:       number
   pantorrilla_der?: number

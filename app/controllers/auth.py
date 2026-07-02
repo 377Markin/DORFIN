@@ -3,7 +3,9 @@ import random
 import string
 from datetime import datetime, timedelta
 from app.models.password_reset import PasswordResetCode
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from slowapi import Limiter
+from slowapi.util import get_remote_address
 from sqlalchemy.orm import Session
 
 from app.schemas.auth import (
@@ -19,6 +21,17 @@ from app.utils.deps import get_db, get_current_user
 
 router = APIRouter(prefix="/auth", tags=["Autenticación"])
 
+# Rate limiter para endpoints de autenticación
+# Usa la misma instancia del app (inyectada via request.app.state.limiter)
+_limiter = Limiter(key_func=get_remote_address)
+
+# Límites por endpoint de auth:
+#   login           → 10 intentos/minuto por IP (anti brute-force)
+#   register        → 5 registros/minuto por IP (anti spam)
+#   solicitar-reset → 5/minuto (anti spam de emails)
+#   check-email     → 20/minuto (sin credenciales, más permisivo)
+AUTH_RATE_LIMIT = os.getenv("RATE_LIMIT_AUTH", "10/minute")
+
 
 def _build_token_response(user: User) -> dict:
     payload = {"sub": str(user.id), "email": user.email}
@@ -31,7 +44,8 @@ def _build_token_response(user: User) -> dict:
 
 
 @router.post("/register", response_model=TokenResponse, status_code=201)
-def register(body: RegisterRequest, db: Session = Depends(get_db)):
+@_limiter.limit("5/minute")
+def register(request: Request, body: RegisterRequest, db: Session = Depends(get_db)):
     existing = db.query(User).filter(User.email == body.email).first()
     if existing:
         raise HTTPException(status_code=400, detail="El email ya está registrado")
@@ -52,18 +66,24 @@ def register(body: RegisterRequest, db: Session = Depends(get_db)):
     db.refresh(user)
     return _build_token_response(user)
 
+
 from pydantic import BaseModel as PydanticBase
+
 
 class CheckEmailRequest(PydanticBase):
     email: str
 
+
 @router.post("/check-email")
-def check_email(body: CheckEmailRequest, db: Session = Depends(get_db)):
+@_limiter.limit("20/minute")
+def check_email(request: Request, body: CheckEmailRequest, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.email == body.email).first()
     return {"exists": user is not None}
 
+
 @router.post("/login", response_model=TokenResponse)
-def login(body: LoginRequest, db: Session = Depends(get_db)):
+@_limiter.limit("10/minute")
+def login(request: Request, body: LoginRequest, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.email == body.email).first()
     if not user or not verify_password(body.contrasena, user.contrasena):
         raise HTTPException(status_code=401, detail="Credenciales incorrectas")
@@ -71,12 +91,12 @@ def login(body: LoginRequest, db: Session = Depends(get_db)):
 
 
 @router.post("/google", response_model=TokenResponse)
-def google_oauth(body: OAuthRequest, db: Session = Depends(get_db)):
+@_limiter.limit("10/minute")
+def google_oauth(request: Request, body: OAuthRequest, db: Session = Depends(get_db)):
     """
     Verificar el id_token de Google usando google-auth library.
     Por ahora retorna error claro hasta configurar GOOGLE_CLIENT_ID.
     """
-    import os
     client_id = os.getenv("GOOGLE_CLIENT_ID")
     if not client_id:
         raise HTTPException(
@@ -113,100 +133,119 @@ def apple_oauth(body: OAuthRequest, db: Session = Depends(get_db)):
 
 
 @router.post("/refresh", response_model=TokenResponse)
-def refresh_token(body: RefreshRequest, db: Session = Depends(get_db)):
+@_limiter.limit("30/minute")
+def refresh_token(request: Request, body: RefreshRequest, db: Session = Depends(get_db)):
     payload = decode_token(body.refresh_token)
     if payload.get("type") != "refresh":
         raise HTTPException(status_code=401, detail="Token de refresh inválido")
 
     user_id = payload.get("sub")
-    user = db.query(User).filter(User.id == int(user_id)).first()
+    user = db.query(User).filter(User.id == user_id).first()
     if not user:
-        raise HTTPException(status_code=404, detail="Usuario no encontrado")
+        raise HTTPException(status_code=401, detail="Usuario no encontrado")
     return _build_token_response(user)
 
 
 @router.post("/logout")
 def logout():
-    # Con JWT stateless el logout se maneja en el cliente borrando los tokens.
-    # Para invalidación real, implementar una blacklist en Redis.
-    return {"message": "Sesión cerrada exitosamente"}
+    # El logout real ocurre en el cliente borrando los tokens.
+    # En una implementación con token blacklist esto invalidaría el token en DB.
+    return {"message": "Sesión cerrada"}
 
-@router.delete("/me", status_code=204)
-def delete_account(
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    db.delete(current_user)
-    db.commit()
 
 @router.get("/me", response_model=UserResponse)
 def get_me(current_user: User = Depends(get_current_user)):
-    return current_user
+    return current_user.to_dict()
 
 
-@router.put("/me", response_model=UserResponse)
+@router.put("/me")
 def update_me(
-    updates: dict,
-    db: Session = Depends(get_db),
+    body: dict,
     current_user: User = Depends(get_current_user),
-):
-    allowed = {"nombre", "edad", "altura", "peso", "meta", "foto_url", "sexo"}
-    for key, value in updates.items():
-        if key in allowed:
-            setattr(current_user, key, value)
-    db.commit()
-    db.refresh(current_user)
-    return current_user
-
-from fastapi import UploadFile, File
-import base64
-
-@router.post("/me/foto")
-async def upload_foto(
-    file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
 ):
-    # Validar tipo
-    if file.content_type not in ["image/jpeg", "image/png", "image/webp"]:
-        raise HTTPException(status_code=400, detail="Solo se permiten imágenes JPG, PNG o WebP")
-    
-    # Leer y convertir a base64
-    contents = await file.read()
-    if len(contents) > 5 * 1024 * 1024:  # 5MB max
-        raise HTTPException(status_code=400, detail="La imagen no puede superar 5MB")
-    
-    b64 = base64.b64encode(contents).decode("utf-8")
-    foto_url = f"data:{file.content_type};base64,{b64}"
-    
-    current_user.foto_url = foto_url
+    allowed_fields = {"nombre", "meta", "peso", "altura", "fecha_nacimiento", "sexo"}
+    for field, value in body.items():
+        if field in allowed_fields:
+            setattr(current_user, field, value)
     db.commit()
     db.refresh(current_user)
     return current_user.to_dict()
 
-class SolicitarResetRequest(PydanticBase):
+
+@router.delete("/me")
+def delete_me(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    db.delete(current_user)
+    db.commit()
+    return {"message": "Cuenta eliminada"}
+
+
+@router.post("/me/foto")
+async def upload_foto(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from fastapi import UploadFile, File
+    import shutil, uuid, pathlib
+
+    form = await request.form()
+    file = form.get("file")
+    if not file:
+        raise HTTPException(status_code=400, detail="No se envió ningún archivo")
+
+    ext = pathlib.Path(file.filename).suffix.lower()
+    if ext not in {".jpg", ".jpeg", ".png", ".webp"}:
+        raise HTTPException(status_code=400, detail="Formato no permitido")
+
+    filename = f"fotos/{current_user.id}_{uuid.uuid4().hex}{ext}"
+    pathlib.Path("fotos").mkdir(exist_ok=True)
+
+    with open(filename, "wb") as f:
+        shutil.copyfileobj(file.file, f)
+
+    current_user.foto_url = f"/static/{filename}"
+    db.commit()
+    return {"foto_url": current_user.foto_url}
+
+
+# ── Password Reset ────────────────────────────────────────────
+from pydantic import BaseModel as PydanticBase2
+
+
+class SolicitarResetRequest(PydanticBase2):
     email: str
 
-class ConfirmarResetRequest(PydanticBase):
+
+class ConfirmarResetRequest(PydanticBase2):
     email: str
     codigo: str
     nueva_contrasena: str
 
+
 @router.post("/solicitar-reset")
-def solicitar_reset(body: SolicitarResetRequest, db: Session = Depends(get_db)):
+@_limiter.limit("5/minute")
+def solicitar_reset(
+    request: Request,
+    body: SolicitarResetRequest,
+    db: Session = Depends(get_db),
+):
     user = db.query(User).filter(User.email == body.email).first()
+
+    # Respuesta ambigua siempre — no revelar si el email existe
     if not user:
-        # No revelar si el email existe o no por seguridad
         return {"message": "Si el email existe, recibirás un código"}
 
-    # Generar código de 6 dígitos
     codigo = ''.join(random.choices(string.digits, k=6))
     expira = datetime.utcnow() + timedelta(minutes=15)
 
     # Invalidar códigos anteriores
     db.query(PasswordResetCode).filter(
         PasswordResetCode.usuario_id == user.id,
-        PasswordResetCode.usado == False
+        PasswordResetCode.usado == False  # noqa: E712
     ).update({"usado": True})
 
     reset = PasswordResetCode(
@@ -225,38 +264,46 @@ def solicitar_reset(body: SolicitarResetRequest, db: Session = Depends(get_db)):
     gmail_user = os.getenv("GMAIL_USER")
     gmail_password = os.getenv("GMAIL_APP_PASSWORD")
 
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = "Código de verificación DORFIN"
-    msg["From"] = f"DORFIN <{gmail_user}>"
-    msg["To"] = user.email
+    if gmail_user and gmail_password:
+        msg = MIMEMultipart("alternative")
+        msg["Subject"] = "Código de verificación DORFIN"
+        msg["From"] = f"DORFIN <{gmail_user}>"
+        msg["To"] = user.email
 
-    html = f"""
-    <div style="font-family: sans-serif; max-width: 400px; margin: 0 auto; padding: 24px;">
-        <h2 style="color: #39FF14;">DORFIN</h2>
-        <p>Tu código para restablecer la contraseña es:</p>
-        <div style="background: #1a1a2e; border: 2px solid #39FF14; border-radius: 12px; padding: 24px; text-align: center; margin: 24px 0;">
-            <span style="font-size: 48px; font-weight: bold; color: #39FF14; letter-spacing: 8px;">{codigo}</span>
+        html = f"""
+        <div style="font-family: sans-serif; max-width: 400px; margin: 0 auto; padding: 24px;">
+            <h2 style="color: #39FF14;">DORFIN</h2>
+            <p>Tu código para restablecer la contraseña es:</p>
+            <div style="background: #1a1a2e; border: 2px solid #39FF14; border-radius: 12px;
+                        padding: 24px; text-align: center; margin: 24px 0;">
+                <span style="font-size: 48px; font-weight: bold; color: #39FF14;
+                             letter-spacing: 8px;">{codigo}</span>
+            </div>
+            <p style="color: #888;">Este código expira en 15 minutos.</p>
+            <p style="color: #888;">Si no solicitaste este cambio, ignora este mensaje.</p>
         </div>
-        <p style="color: #888;">Este código expira en 15 minutos.</p>
-        <p style="color: #888;">Si no solicitaste este cambio, ignora este mensaje.</p>
-    </div>
-    """
+        """
 
-    msg.attach(MIMEText(html, "html"))
+        msg.attach(MIMEText(html, "html"))
 
-    try:
-        with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:
-            server.login(gmail_user, gmail_password)
-            server.sendmail(gmail_user, user.email, msg.as_string())
-    except Exception as e:
-        print(f"Error enviando email: {e}")
-        # No lanzar error — el código ya está guardado en DB
+        try:
+            with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:
+                server.login(gmail_user, gmail_password)
+                server.sendmail(gmail_user, user.email, msg.as_string())
+        except Exception:
+            # No exponer el error — el código está guardado en DB
+            pass
 
     return {"message": "Si el email existe, recibirás un código"}
 
 
 @router.post("/confirmar-reset")
-def confirmar_reset(body: ConfirmarResetRequest, db: Session = Depends(get_db)):
+@_limiter.limit("10/minute")
+def confirmar_reset(
+    request: Request,
+    body: ConfirmarResetRequest,
+    db: Session = Depends(get_db),
+):
     user = db.query(User).filter(User.email == body.email).first()
     if not user:
         raise HTTPException(status_code=400, detail="Datos inválidos")
@@ -264,14 +311,13 @@ def confirmar_reset(body: ConfirmarResetRequest, db: Session = Depends(get_db)):
     reset = db.query(PasswordResetCode).filter(
         PasswordResetCode.usuario_id == user.id,
         PasswordResetCode.codigo == body.codigo,
-        PasswordResetCode.usado == False,
+        PasswordResetCode.usado == False,  # noqa: E712
         PasswordResetCode.expira_en > datetime.utcnow()
     ).first()
 
     if not reset:
         raise HTTPException(status_code=400, detail="Código inválido o expirado")
 
-    # Actualizar contraseña
     user.contrasena = hash_password(body.nueva_contrasena)
     reset.usado = True
     db.commit()

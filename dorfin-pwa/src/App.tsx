@@ -1,19 +1,24 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Toaster } from 'react-hot-toast'
 import { motion, AnimatePresence } from 'framer-motion'
-import { useLocation } from 'react-router-dom'
 
 import { BottomNav } from '@/components/shared/BottomNav'
 import { ProtectedRoute } from '@/components/shared'
+import ConsentModal from '@/components/ConsentModal'
+import { useConsentStore } from '@/lib/stores/consentStore'
+import { useAuthStore } from '@/lib/stores/authStore'
 
-import AuthPage from '@/pages/AuthPage'
-import HomePage from '@/pages/HomePage'
-import RutinasPage from '@/pages/RutinasPage'
+import AuthPage        from '@/pages/AuthPage'
+import HomePage        from '@/pages/HomePage'
+import RutinasPage     from '@/pages/RutinasPage'
 import RutinaDetailPage from '@/pages/RutinaDetailPage'
-import EjercicioPage from '@/pages/EjercicioPage'
-import MesocicloPage from '@/pages/MesocicloPage'
-import PerfilPage from '@/pages/PerfilPage'
+import EjercicioPage   from '@/pages/EjercicioPage'
+import MesocicloPage   from '@/pages/MesocicloPage'
+import PerfilPage      from '@/pages/PerfilPage'
+import PrivacyPage     from '@/pages/PrivacyPage'
+import TermsPage       from '@/pages/TermsPage'
+import LegalPage       from '@/pages/LegalPage'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -26,8 +31,15 @@ const queryClient = new QueryClient({
 })
 
 function AppLayout() {
-  const location = useLocation()
-  const isAuth = location.pathname === '/auth'
+  const location       = useLocation()
+  const isAuth         = location.pathname === '/auth'
+  const isPublicLegal  = location.pathname === '/privacy' || location.pathname === '/terms'
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
+  const acceptedTerms  = useConsentStore((s) => s.acceptedTerms)
+
+  // Mostrar ConsentModal solo para usuarios autenticados que no han aceptado aún
+  // No mostrar en /auth ni en páginas legales públicas (el usuario puede revisarlas antes de aceptar)
+  const showConsent = isAuthenticated && !acceptedTerms && !isAuth && !isPublicLegal
 
   return (
     <>
@@ -40,21 +52,30 @@ function AppLayout() {
           transition={{ duration: 0.2 }}
         >
           <Routes location={location}>
-            <Route path="/auth" element={<AuthPage />} />
+            {/* Rutas públicas — accesibles sin autenticación */}
+            <Route path="/auth"    element={<AuthPage />} />
+            <Route path="/privacy" element={<PrivacyPage />} />
+            <Route path="/terms"   element={<TermsPage />} />
 
-            <Route path="/" element={<ProtectedRoute><HomePage /></ProtectedRoute>} />
-            <Route path="/mesociclo" element={<ProtectedRoute><MesocicloPage /></ProtectedRoute>} />
-            <Route path="/rutinas" element={<ProtectedRoute><RutinasPage /></ProtectedRoute>} />
-            <Route path="/rutinas/:id" element={<ProtectedRoute><RutinaDetailPage /></ProtectedRoute>} />
+            {/* Rutas protegidas */}
+            <Route path="/"              element={<ProtectedRoute><HomePage /></ProtectedRoute>} />
+            <Route path="/mesociclo"     element={<ProtectedRoute><MesocicloPage /></ProtectedRoute>} />
+            <Route path="/rutinas"       element={<ProtectedRoute><RutinasPage /></ProtectedRoute>} />
+            <Route path="/rutinas/:id"   element={<ProtectedRoute><RutinaDetailPage /></ProtectedRoute>} />
             <Route path="/ejercicio/:id" element={<ProtectedRoute><EjercicioPage /></ProtectedRoute>} />
-            <Route path="/perfil" element={<ProtectedRoute><PerfilPage /></ProtectedRoute>} />
+            <Route path="/perfil"        element={<ProtectedRoute><PerfilPage /></ProtectedRoute>} />
+            <Route path="/legal"         element={<ProtectedRoute><LegalPage /></ProtectedRoute>} />
 
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </motion.div>
       </AnimatePresence>
 
-      {!isAuth && <BottomNav />}
+      {/* BottomNav — no en /auth ni en páginas legales públicas */}
+      {!isAuth && !isPublicLegal && <BottomNav />}
+
+      {/* Modal de consentimiento legal obligatorio */}
+      {showConsent && <ConsentModal />}
     </>
   )
 }

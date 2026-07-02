@@ -14,6 +14,11 @@ import { useAuthStore } from '@/lib/stores/authStore'
 import { calcularGrasaCorporal, type MedidasCorporales, type ResultadoGrasa } from '@/lib/bodyfat'
 import type { EntradaHistorial, User } from '@/types'
 import { useGrasaCorporal } from '@/lib/hooks'
+import {
+  CampoMedidaUnificado,
+  ModalAyudaMedida,
+  GRUPOS_MEDIDAS,
+} from '@/components/medidas'
 
 // ── Paleta ────────────────────────────────────────────────────
 const C = {
@@ -480,6 +485,7 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso }: Props) {
   const [tab, setTab]         = useState<'cuerpo' | 'medidas' | 'historial' | 'metodos'>('cuerpo')
   const [showInfo, setShowInfo] = useState(false)
   const [activeKey, setActiveKey] = useState<string | null>(null)
+  const [ayudaActiva, setAyudaActiva] = useState<string | null>(null)  // key del campo con modal ⓘ abierto
   const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const formRef = useRef<HTMLDivElement>(null)
 
@@ -514,6 +520,9 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso }: Props) {
       abdomen: Number(form.abdomen), cadera: Number(form.cadera),
       hombros: n('hombros'), pecho: n('pecho'),
       bicep_der: n('bicep_der'), bicep_izq: n('bicep_izq'),
+      // Brazo contraído — nuevo Fase 1. No altera % grasa todavía.
+      brazo_contraido_der: n('brazo_contraido_der'),
+      brazo_contraido_izq: n('brazo_contraido_izq'),
       antebrazo_der: n('antebrazo_der'), antebrazo_izq: n('antebrazo_izq'),
       muslo_der: n('muslo_der'), muslo_izq: n('muslo_izq'),
       pantorrilla_der: n('pantorrilla_der'), pantorrilla_izq: n('pantorrilla_izq'),
@@ -571,47 +580,37 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso }: Props) {
     ? +(histGrasa[histGrasa.length - 1] - histGrasa[0]).toFixed(1)
     : null
 
-  const GRUPOS_FORM = [
-    {
-      titulo: 'Obligatorias', subtitulo: 'Necesarias para calcular el porcentaje de grasa',
-      campos: [
-        { key: 'cuello',  label: 'Cuello',               unit: 'cm' },
-        { key: 'cintura', label: 'Cintura',               unit: 'cm' },
-        { key: 'abdomen', label: 'Abdomen (al ombligo)',  unit: 'cm' },
-        { key: 'cadera',  label: 'Cadera',                unit: 'cm' },
-      ],
-    },
-    {
-      titulo: 'Circunferencias primarias', subtitulo: 'Mejoran precisión del Modelo DORFIN',
-      campos: [
-        { key: 'hombros',   label: 'Hombros',         unit: 'cm' },
-        { key: 'pecho',     label: 'Pecho',           unit: 'cm' },
-        { key: 'bicep_der', label: 'Bícep derecho',   unit: 'cm' },
-        { key: 'bicep_izq', label: 'Bícep izquierdo', unit: 'cm' },
-      ],
-    },
-    {
-      titulo: 'Circunferencias secundarias', subtitulo: 'Aumentan la confianza del resultado',
-      campos: [
-        { key: 'muslo_der',       label: 'Muslo derecho',         unit: 'cm' },
-        { key: 'muslo_izq',       label: 'Muslo izquierdo',       unit: 'cm' },
-        { key: 'pantorrilla_der', label: 'Pantorrilla derecha',   unit: 'cm' },
-        { key: 'pantorrilla_izq', label: 'Pantorrilla izquierda', unit: 'cm' },
-        { key: 'antebrazo_der',   label: 'Antebrazo derecho',     unit: 'cm' },
-        { key: 'antebrazo_izq',   label: 'Antebrazo izquierdo',   unit: 'cm' },
-      ],
-    },
-    {
-      titulo: 'Estructura corporal', subtitulo: 'Frame size y proporciones',
-      campos: [
-        { key: 'muneca',          label: 'Muñeca',                            unit: 'cm' },
-        { key: 'tobillo',         label: 'Tobillo',                           unit: 'cm' },
-        { key: 'anchura_hombros', label: 'Anchura de hombros (biacromial)',   unit: 'cm' },
-        { key: 'anchura_cadera',  label: 'Anchura de cadera (biilíaca)',      unit: 'cm' },
-        { key: 'altura_sentado',  label: 'Altura sentado (vértice)',          unit: 'cm' },
-      ],
-    },
-  ]
+  // ── Métricas de brazo contraído (informativas, Fase 1) ─────
+  const brazoRelajadoProm = (() => {
+    const d = parseFloat(form.bicep_der || '0')
+    const i = parseFloat(form.bicep_izq || '0')
+    if (d > 0 && i > 0) return +((d + i) / 2).toFixed(1)
+    if (d > 0) return d
+    if (i > 0) return i
+    return null
+  })()
+
+  const brazoContraidoProm = (() => {
+    const d = parseFloat(form.brazo_contraido_der || '0')
+    const i = parseFloat(form.brazo_contraido_izq || '0')
+    if (d > 0 && i > 0) return +((d + i) / 2).toFixed(1)
+    if (d > 0) return d
+    if (i > 0) return i
+    return null
+  })()
+
+  const deltaBrazo = (brazoRelajadoProm !== null && brazoContraidoProm !== null)
+    ? +(brazoContraidoProm - brazoRelajadoProm).toFixed(1)
+    : null
+
+  // Clasificación del delta según Heymsfield et al. (1982) y Martin et al. (1990)
+  const labelDelta = deltaBrazo === null ? null
+    : deltaBrazo < 1.5 ? 'Escaso desarrollo muscular'
+    : deltaBrazo < 3.0 ? 'Desarrollo muscular moderado'
+    : deltaBrazo < 5.0 ? 'Buen desarrollo muscular'
+    : 'Alto desarrollo muscular'
+
+  // GRUPOS_MEDIDAS importado de @/components/medidas — fuente única de verdad
 
   // ══════════════════════════════════════════════════════════════
   return (
@@ -900,32 +899,53 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso }: Props) {
                   </motion.div>
                 )}
 
-                {GRUPOS_FORM.map(grupo => (
-                  <div key={grupo.titulo}>
+                {GRUPOS_MEDIDAS.map(grupo => (
+                  <div key={grupo.id}>
                     <p className="text-dorfin-muted text-[10px] uppercase tracking-widest">{grupo.titulo}</p>
                     <p className="text-dorfin-faint text-[10px] mb-2 mt-0.5">{grupo.subtitulo}</p>
-                    <div className="space-y-2">
-                      {grupo.campos.map(campo => {
-                        const tieneValor = !!form[campo.key]
-                        return (
-                          <div key={campo.key}
-                            className={`flex items-center gap-3 p-2.5 rounded-xl border transition-colors ${
-                              tieneValor ? 'border-dorfin-green/30 bg-dorfin-green/5' : 'border-dorfin-border bg-dorfin-surface/30'
-                            }`}>
-                            <span className="flex-1 text-dorfin-text text-sm min-w-0 truncate">{campo.label}</span>
-                            <div className="flex items-center gap-1.5 flex-none">
-                              <input
-                                type="number" inputMode="decimal" placeholder="—"
-                                value={form[campo.key] ?? ''}
-                                onChange={e => setForm({ ...form, [campo.key]: e.target.value })}
-                                className="bg-dorfin-surface border border-dorfin-border rounded-xl text-center text-dorfin-text text-sm py-2 px-2 outline-none focus:border-dorfin-green transition-colors"
-                                style={{ width: 68 }}
-                              />
-                              <span className="text-dorfin-faint text-xs w-6 text-left">{campo.unit}</span>
-                            </div>
+
+                    {/* Panel de métricas de brazo — solo en el grupo brazos */}
+                    {grupo.id === 'brazos' && deltaBrazo !== null && (
+                      <div className="mb-3 rounded-xl border border-dorfin-green/25 bg-dorfin-green/5 p-3">
+                        <p className="text-dorfin-muted text-[10px] uppercase tracking-widest mb-2">
+                          Delta muscular (relajado → contraído)
+                        </p>
+                        <div className="grid grid-cols-3 gap-2">
+                          <div className="text-center">
+                            <p className="text-dorfin-faint text-[9px]">Relajado prom.</p>
+                            <p className="text-dorfin-text text-sm font-semibold">{brazoRelajadoProm} cm</p>
                           </div>
-                        )
-                      })}
+                          <div className="text-center">
+                            <p className="text-dorfin-faint text-[9px]">Contraído prom.</p>
+                            <p className="text-dorfin-green text-sm font-semibold">{brazoContraidoProm} cm</p>
+                          </div>
+                          <div className="text-center">
+                            <p className="text-dorfin-faint text-[9px]">Delta</p>
+                            <p className="text-dorfin-green text-sm font-bold">+{deltaBrazo} cm</p>
+                          </div>
+                        </div>
+                        {labelDelta && (
+                          <p className="text-dorfin-green text-[10px] text-center mt-2 font-medium">
+                            {labelDelta}
+                          </p>
+                        )}
+                        <p className="text-dorfin-faint text-[9px] text-center mt-1">
+                          Ref: Heymsfield et al. 1982 — Indicativo, no diagnóstico
+                        </p>
+                      </div>
+                    )}
+
+                    <div className="space-y-2">
+                      {grupo.campos.map(campo => (
+                        <CampoMedidaUnificado
+                          key={campo.key}
+                          campo={campo}
+                          form={form}
+                          setForm={setForm}
+                          onAyuda={setAyudaActiva}
+                          variant="perfil"
+                        />
+                      ))}
                     </div>
                   </div>
                 ))}
@@ -1150,6 +1170,9 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso }: Props) {
           </div>
         </div>
       )}
+
+      {/* ── Modal ayuda contextual ⓘ ───────────────────────── */}
+      <ModalAyudaMedida campoKey={ayudaActiva} onClose={() => setAyudaActiva(null)} />
 
       {/* ── Modal info ─────────────────────────────────────── */}
       <AnimatePresence>

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -118,10 +119,13 @@ export default function AuthPage() {
 
   const loginForm = useForm<LoginFormData>({ resolver: zodResolver(loginSchema) })
   const registerForm = useForm<RegisterFormData>({ resolver: zodResolver(registerSchema) })
+  const [acceptedLegal, setAcceptedLegal] = useState(false)
 
   const goTo = (newStep: Step, dir = 1) => {
     setDirection(dir)
     setStep(newStep)
+    // Resetear el checkbox legal al salir del paso de registro
+    if (newStep !== 'register') setAcceptedLegal(false)
   }
 
   const handleEmailContinue = async () => {
@@ -207,9 +211,13 @@ export default function AuthPage() {
               </button>
               <p className="text-dorfin-faint text-xs text-center mt-4 leading-relaxed">
                 Al continuar, aceptas nuestros{' '}
-                <span className="text-dorfin-muted underline cursor-pointer">Términos de Servicio</span>{' '}
+                <Link to="/terms" className="text-dorfin-green underline hover:brightness-110">
+                  Términos y Condiciones
+                </Link>{' '}
                 y{' '}
-                <span className="text-dorfin-muted underline cursor-pointer">Política de Privacidad</span>
+                <Link to="/privacy" className="text-dorfin-green underline hover:brightness-110">
+                  Política de Privacidad
+                </Link>
               </p>
             </motion.div>
           )}
@@ -320,11 +328,35 @@ export default function AuthPage() {
                     <p className="text-red-400 text-xs mt-1">{registerForm.formState.errors.meta.message}</p>
                   )}
                 </div>
-                <button type="submit" disabled={registerMutation.isPending}
-                  className="btn-primary w-full flex items-center justify-center mt-2">
+                {/* Checkbox de aceptación legal — obligatorio para crear cuenta */}
+                <label className="flex items-start gap-3 cursor-pointer group pt-1">
+                  <div
+                    onClick={() => setAcceptedLegal(!acceptedLegal)}
+                    className={`mt-0.5 w-5 h-5 rounded-md border-2 flex items-center justify-center flex-none transition-all flex-shrink-0 ${
+                      acceptedLegal
+                        ? 'bg-dorfin-green border-dorfin-green'
+                        : 'border-dorfin-border group-hover:border-dorfin-green/50'
+                    }`}
+                  >
+                    {acceptedLegal && (
+                      <svg width="11" height="11" viewBox="0 0 11 11" fill="none">
+                        <path d="M2 5.5L4.5 8L9 3" stroke="#0F0B1E" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
+                      </svg>
+                    )}
+                  </div>
+                  <span className="text-dorfin-faint text-xs leading-relaxed" onClick={() => setAcceptedLegal(!acceptedLegal)}>
+                    He leído y acepto los{' '}
+                    <Link to="/terms" target="_blank" className="text-dorfin-green underline">Términos y Condiciones</Link>
+                    {' '}y la{' '}
+                    <Link to="/privacy" target="_blank" className="text-dorfin-green underline">Política de Privacidad</Link>
+                  </span>
+                </label>
+
+                <button type="submit" disabled={registerMutation.isPending || !acceptedLegal}
+                  className="btn-primary w-full flex items-center justify-center mt-2 disabled:opacity-50 disabled:cursor-not-allowed">
                   {registerMutation.isPending
                     ? <span className="w-5 h-5 border-2 border-dorfin-bg/40 border-t-dorfin-bg rounded-full animate-spin" />
-                    : 'Crear cuenta 🔥'}
+                    : 'Crear cuenta'}
                 </button>
               </form>
             </motion.div>

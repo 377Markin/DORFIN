@@ -1,6 +1,10 @@
 import os
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
 from config import Base, engine
 
 from app.models import rutina_ejercicio  # noqa: F401
@@ -14,13 +18,33 @@ from app.controllers.rutina_ejercicios import router as rutina_ejercicios_router
 # Crear todas las tablas al iniciar
 Base.metadata.create_all(engine)
 
+# ── Entorno ───────────────────────────────────────────────────
+_ENV = os.getenv("ENV", "development").lower()
+_IS_PRODUCTION = _ENV == "production"
+
+# ── Rate Limiter ──────────────────────────────────────────────
+# Límite global aplicado por IP. Los endpoints de auth tienen
+# límites más estrictos definidos en el router de auth.
+limiter = Limiter(key_func=get_remote_address, default_limits=["200/minute"])
+
+# ── FastAPI app ───────────────────────────────────────────────
+# En producción se deshabilitan /docs y /redoc para no exponer
+# la estructura interna de la API públicamente.
 app = FastAPI(
     title="DORFIN API",
     description="API para gestión de entrenamiento fitness",
     version="2.0.0",
+    # Deshabilitar Swagger UI y ReDoc en producción
+    docs_url=None if _IS_PRODUCTION else "/docs",
+    redoc_url=None if _IS_PRODUCTION else "/redoc",
+    openapi_url=None if _IS_PRODUCTION else "/openapi.json",
 )
 
-# ── CORS ────────────────────────────────────────────────────
+# ── Inyectar limiter en el estado de la app ───────────────────
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+# ── CORS ──────────────────────────────────────────────────────
 origins = os.getenv(
     "ALLOWED_ORIGINS",
     "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173"
@@ -34,7 +58,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# ── Routers ──────────────────────────────────────────────────
+# ── Routers ───────────────────────────────────────────────────
 app.include_router(auth_router)
 app.include_router(logs_router)
 app.include_router(routines_router)
@@ -45,4 +69,4 @@ app.include_router(rutina_ejercicios_router)
 
 @app.get("/", tags=["Health"])
 def health():
-    return {"status": "ok", "version": "2.0.0", "docs": "/docs"}
+    return {"status": "ok", "version": "2.0.0"}

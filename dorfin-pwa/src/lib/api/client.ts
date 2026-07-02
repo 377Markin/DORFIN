@@ -8,7 +8,17 @@ export const apiClient = axios.create({
   timeout: 15000,
 })
 
-// ── Request interceptor: attach access token ──────────────────
+// ── Claves de localStorage que pertenecen a auth ──────────────
+// SOLO estas se borran al cerrar sesión por expiración.
+// Las claves de datos del usuario (historial, medidas, rutinas)
+// NO se tocan — son datos del usuario, no credenciales de sesión.
+const AUTH_KEYS = ['access_token', 'refresh_token', 'dorfin-auth'] as const
+
+function clearAuthStorage() {
+  AUTH_KEYS.forEach((key) => localStorage.removeItem(key))
+}
+
+// ── Request interceptor: adjuntar access token ────────────────
 apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   const token = localStorage.getItem('access_token')
   if (token && config.headers) {
@@ -17,7 +27,7 @@ apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   return config
 })
 
-// ── Response interceptor: handle 401 + token refresh ─────────
+// ── Response interceptor: manejar 401 + refresco de token ─────
 let isRefreshing = false
 let failedQueue: Array<{ resolve: (v: string) => void; reject: (e: unknown) => void }> = []
 
@@ -50,7 +60,8 @@ apiClient.interceptors.response.use(
       const refreshToken = localStorage.getItem('refresh_token')
       if (!refreshToken) {
         isRefreshing = false
-        localStorage.clear()
+        // Sin refresh token: limpiar solo auth, preservar datos del usuario
+        clearAuthStorage()
         window.location.href = '/auth'
         return Promise.reject(error)
       }
@@ -67,7 +78,8 @@ apiClient.interceptors.response.use(
         return apiClient(originalRequest)
       } catch (refreshError) {
         processQueue(refreshError, null)
-        localStorage.clear()
+        // Refresh falló (token expirado/inválido): limpiar solo auth, preservar datos
+        clearAuthStorage()
         window.location.href = '/auth'
         return Promise.reject(refreshError)
       } finally {

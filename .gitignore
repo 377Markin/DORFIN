@@ -1,13 +1,69 @@
-node_modules/
+# ── Python ────────────────────────────────────────────────────
 __pycache__/
-*.pyc
-.env
-.env.local
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg
+*.egg-info/
 dist/
 build/
-.DS_Store
-*.log
+*.so
+
+# ── Entornos virtuales ────────────────────────────────────────
 venv/
 env/
+.venv/
+.env/
+
+# ── Variables de entorno — NUNCA subir al repositorio ─────────
+.env
+.env.local
+.env.*.local
+.env.production
+.env.staging
+*.env
+
+# ── Base de datos local ───────────────────────────────────────
+*.sqlite3
+*.db
+
+# ── Logs ──────────────────────────────────────────────────────
+*.log
+logs/
+
+# ── OS ────────────────────────────────────────────────────────
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
 .directory
-....
+
+# ── IDEs ──────────────────────────────────────────────────────
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# ── Tests ─────────────────────────────────────────────────────
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# ── Node / PWA (dentro de dorfin-pwa/) ───────────────────────
+dorfin-pwa/node_modules/
+dorfin-pwa/dist/
+dorfin-pwa/.env
+dorfin-pwa/.env.local
+dorfin-pwa/.env.*.local
+dorfin-pwa/coverage/
+
+# ── Temporales ────────────────────────────────────────────────
+*.tmp
+*.temp.env.backup
+.env.local.backup

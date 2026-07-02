@@ -4,7 +4,32 @@ from datetime import datetime, timedelta
 from jose import jwt, JWTError
 from fastapi import HTTPException, status
 
-SECRET_KEY = os.getenv("SECRET_KEY", "dorfin-secret-key-change-in-production")
+# ── SECRET_KEY ────────────────────────────────────────────────
+# OBLIGATORIO en producción. Genera con: openssl rand -hex 32
+# Si no está definido en entorno de producción, la app falla al arrancar.
+SECRET_KEY = os.getenv("SECRET_KEY")
+
+_ENV = os.getenv("ENV", "development").lower()
+
+if not SECRET_KEY:
+    if _ENV == "production":
+        raise RuntimeError(
+            "SECRET_KEY no está definida. "
+            "Genera una con: openssl rand -hex 32 "
+            "y agrégala al entorno de producción."
+        )
+    else:
+        # En desarrollo se usa un fallback explícitamente inseguro
+        # para no bloquear el arranque local. NUNCA en producción.
+        SECRET_KEY = "dev-only-insecure-key-do-not-use-in-production"
+        import warnings
+        warnings.warn(
+            "⚠ SECRET_KEY no definida. Usando clave de desarrollo insegura. "
+            "Define SECRET_KEY en .env antes de desplegar.",
+            UserWarning,
+            stacklevel=1,
+        )
+
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", 30))
 REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", 7))
