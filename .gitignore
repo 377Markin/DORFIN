@@ -67,3 +67,5 @@ dorfin-pwa/coverage/
 *.tmp
 *.temp.env.backup
 .env.local.backup
+__pycache__/
+*.pyc
