@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secretos:
+    name: Sin archivos de configuración sensibles
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ningún .env (salvo .env.example) en seguimiento
+        run: |
+          bad=$(git ls-files | grep -E '(^|/)\.env($|\.)|\.backup$|\.bak$' | grep -vE '(^|/)\.env\.example$' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::Archivos sensibles en seguimiento:"; echo "$bad"; exit 1
+          fi
+      - name: Sin credenciales evidentes en el árbol actual
+        run: |
+          if git grep -nIE 'postgres(ql)?://[^:@/ ]+:[^@/ ]{6,}@[^/ ]*neon\.tech|re_[A-Za-z0-9]{8,}_[A-Za-z0-9]{8,}|SECRET_KEY=[0-9a-f]{32,}' -- . ':!*.lock' ':!package-lock.json'; then
+            echo "::error::Posible credencial en el código"; exit 1
+          fi
+
+  backend:
+    name: Backend (pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Compilar módulos
+        run: python -m compileall -q main.py app config
+      - name: Pruebas (SQLite temporal, datos ficticios)
+        run: python -m pytest tests -v
+
+  frontend:
+    name: Frontend (vitest + build PWA)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dorfin-pwa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: dorfin-pwa/package-lock.json
+      - run: npm ci
+      - name: Pruebas
+        run: npx vitest run
+      - name: Compilar PWA
+        run: npm run build
+        env:
+          VITE_API_URL: https://api.example.invalid
+      - name: La build incluye service worker y manifest
+        run: test -f dist/sw.js && test -f dist/manifest.webmanifest
