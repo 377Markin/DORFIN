@@ -1,14 +1,14 @@
-# Leer los datos sin conexión (propuesta, 12-12-2026)
+# Leer los datos sin conexión (aprobado el 12-12-2026)
 
 **Objetivo:** abrir DORFIN sin internet (modo avión, gimnasio sin señal) y ver rutinas,
 ejercicios, «la última vez», historial, perfil y estadísticas tal como se cargaron la última
 vez, y entrenar completo. Las series ya van a la cola local (`registro-offline.md`); esta
 entrega trata de **leer**.
 
-**Estado:** propuesta, pendiente de aprobación (sección 11). La fase 1 no cambió código de la
-app; solo añadió `dorfin-pwa/src/tests/lectura-offline.test.tsx` (10 pruebas), que describen
-el comportamiento **de hoy** (`main`, 14ba70f): pasan porque el problema existe. En la fase 2
-se invertirán.
+**Estado:** aprobado (sección 11) e implementado en la rama `feat/lectura-offline`. La fase 1
+añadió `dorfin-pwa/src/tests/lectura-offline.test.tsx` con 10 pruebas que describían el
+comportamiento de `main` (14ba70f). En la fase 2 se invirtieron (fallan con ese código y pasan
+con el nuevo) y se añadieron las de la sección 10.
 
 ---
 
@@ -25,7 +25,9 @@ grasa, las marcas de «ejercicio hecho hoy» y la cola de series (IndexedDB).
 El service worker tampoco ayuda. Su única regla para la API (`vite.config.ts`) es
 `NetworkFirst` para `https://api.dorfin.app/…`, y la app llama a `VITE_API_URL`. Como sin red
 ves la pantalla vacía, casi seguro que en Vercel esa variable **no** es `api.dorfin.app` y la
-regla nunca se aplica. **Compruébalo en Vercel** (no lo puedo ver). Si sí coincidiera, la regla
+regla nunca se aplica. **Confirmado** en el bundle publicado (12-12-2026): la app llama a
+`https://dorfin-api.onrender.com` y el `sw.js` publicado conserva la regla de `api.dorfin.app`,
+que nunca coincide. Si coincidiera, la regla
 sería peligrosa: guarda respuestas con datos personales indexadas solo por URL (sin
 distinguir el usuario del `Authorization`) y nada las borra al cerrar sesión.
 
@@ -146,15 +148,19 @@ No propongo precargarlo todo al abrir: serían decenas de peticiones a un Render
 
 ## 4. Cuánto duran, versión de la app y separación por usuario
 
-- **Duración:** `maxAge` = **30 días** (igual que el token de renovación). Para que no se
-  descarten antes, `gcTime` de las consultas guardadas = 30 días. `staleTime` **no cambia**:
-  con red, todo se vuelve a pedir como hoy; la caché solo evita la pantalla vacía.
+- **Duración:** `maxAge` = **30 días** (igual que el token de renovación), y no se guarda ningún
+  dato con más de 30 días (`dataUpdatedAt`). En memoria, `gcTime = Infinity`: si una consulta que
+  nadie mira se borrara, desaparecería también de la copia en la siguiente escritura.
+  **No vale `gcTime` = 30 días:** 2.592.000.000 ms pasa de 2^31−1 y `setTimeout` lo convierte en
+  ~1 ms (las pruebas lo detectaron: se borraba todo al instante). `staleTime` **no cambia**: con
+  red, todo se vuelve a pedir como hoy; la caché solo evita la pantalla vacía.
 - **Cambio de versión:** `buster` = una constante `VERSION_CACHE` en el código
   (`'1'`), que se sube **a mano** cuando cambia la forma de una respuesta que lee el frontend.
   Una caché con otro `buster` se descarta entera. No uso el hash del commit: cada despliegue
   borraría la caché, y si la primera apertura tras actualizarse fuera sin red verías todo vacío
   justo en el gimnasio. Para no olvidarlo, una prueba compara una «huella» de los tipos de
-  `src/types` y `src/lib/api` con la anotada junto a `VERSION_CACHE` y falla si cambian sin subirla.
+  `src/types/index.ts` y `src/lib/api/index.ts` con `HUELLA_API` y falla si cambian: obliga a
+  decidir si hay que subir `VERSION_CACHE` (el mensaje de la prueba lo explica).
 - **Por usuario:** la caché se guarda con la clave `rq-u{id}`. Solo se restaura la del usuario
   con sesión; sin sesión no se restaura nada. Al iniciar sesión otro usuario se borran las cachés
   de usuarios distintos (no las series pendientes; esas ya se filtran por `usuario_id`).
@@ -173,24 +179,36 @@ No propongo precargarlo todo al abrir: serían decenas de peticiones a un Render
 ## 6. `networkMode` y qué ves sin conexión
 
 - **`networkMode: 'offlineFirst'`** en las consultas: si hay datos guardados se muestran ya; la
-  `queryFn` se intenta una vez y, si no hay red, los reintentos esperan a que vuelva. Con
-  `'online'` (el actual) una consulta sin red se queda en pausa sin intentarlo, que es el caso B.
-- **Al arrancar:** `onlineManager.setOnline(navigator.onLine)`. Si el teléfono sabe que no hay
-  red, no sale ninguna consulta ni `warmUpApi` (se hará con el evento `online`), y el
-  sincronizador no intenta cada 30 s (sí con `online` y al volver a la app). Si iOS dice
-  «hay red» pero no la hay (wifi del gimnasio sin salida), las consultas fallan y se reintentan
-  en segundo plano **sin borrar** lo que se ve.
-- **Pantalla del ejercicio:** se inicializa con lo que haya (caché, cola o nada) en cuanto la
-  consulta está en caché, en error o **en pausa**. Nunca más espera 39 s ni se queda bloqueada.
-  Sin historial muestra «Sin conexión: no se pudo cargar la última vez», no «primer intento».
+  `queryFn` se intenta una vez. Con `'online'` (el anterior) una consulta sin red se quedaba en
+  pausa sin intentarlo, que era el caso B.
+- **Con `navigator.onLine === false` no sale nada a la red:** al arrancar,
+  `onlineManager.setOnline(navigator.onLine)`; un interceptor de axios corta cualquier petición
+  antes de salir (consultas, envíos de la cola, cambios); las consultas no se reintentan (pasan
+  enseguida a lo guardado o a «sin conexión») y se vuelven a pedir solas con el evento `online`;
+  `warmUpApi` espera al evento `online`; el sincronizador solo envía con `online` o al volver a
+  la app con red.
+- **Si iOS dice «hay red» pero no la hay** (wifi del gimnasio sin salida): las consultas fallan y
+  se reintentan en segundo plano **sin borrar** lo que se ve.
+- **Pantalla del ejercicio:** espera solo a que termine la restauración de la caché y a leer la
+  cola. Luego se inicializa con lo que haya: la cola, la caché o, al primer fallo sin respuesta,
+  nada. Nunca más espera 39 s ni se queda bloqueada. Si no hay ningún dato y no se pudo
+  preguntar, muestra «Sin conexión · no hay datos guardados de este ejercicio», el peso aparece
+  como «—» (no 0 kg) y «Completar serie» pide indicar el peso primero. Si el dato llega después
+  (vuelve la red o despierta Render) y aún no has tocado el peso, se aplica. «Sin registro
+  previo — primer intento» solo aparece cuando el servidor respondió que no hay registros.
+- **Mientras se restaura la caché** las pantallas muestran el esqueleto de carga, no «sin
+  datos». «Restaurando» se calcula a partir del usuario cuya caché ya se restauró, para que al
+  cambiar de usuario nunca se vean datos del anterior (las pruebas detectaron esa carrera).
 
 **Indicador** (franja fina bajo la barra de estado, en todas las pantallas protegidas):
 
 - «**Sin conexión · datos de hace 2 h**» (o «de ayer», «de hace 3 días»; `date-fns` en
   español). X = hora de la última respuesta del servidor guardada en la caché
   (`dataUpdatedAt` más reciente). Aparece si `onlineManager` dice que no hay red **o** si la
-  última petición se quedó sin respuesta (un interceptor de axios lo anota y lo borra en
-  cuanto llega cualquier respuesta), para cubrir el wifi sin salida.
+  última petición se quedó sin respuesta, para cubrir el wifi sin salida: lo anotan el
+  interceptor de axios («Network Error», no un timeout, que suele ser Render despertando) y
+  `warmUpApi` al abrir. Se borra con cualquier respuesta; mientras tanto se vuelve a comprobar
+  cada 20 s y al volver a la app.
 - Al volver la red: desaparece y los datos se refrescan solos.
 - Sin nada guardado: «Sin conexión. Abre DORFIN una vez con internet para tener tus rutinas en el
   teléfono» en lugar de la pantalla vacía.
@@ -205,9 +223,10 @@ crear mesociclo y guardar medidas; extender mesociclo; cambiar meta; borrar cuen
 
 - **Peso sugerido:** ya usa la última serie en cola de ese ejercicio si la hay; si no, la caché;
   si no, 0. Sin cambios, salvo que ahora la caché existe sin red.
-- **«La última vez»:** hoy muestra solo el dato del servidor. Propongo que muestre lo más
-  reciente entre la cola y la caché; si viene de la cola, con la etiqueta «en el teléfono · sin
-  sincronizar». Así, si entrenas dos veces sin red, la tarjeta y el peso sugerido coinciden.
+- **«La última vez»:** muestra lo más reciente entre la cola y la caché; si viene de la cola,
+  con la etiqueta «En el teléfono · sin sincronizar». Solo cuentan las series de la cola
+  anteriores a abrir la pantalla: las que registras en ese momento no son «la última vez». Así,
+  si entrenas dos veces sin red, la tarjeta y el peso sugerido coinciden.
 - **Racha, estadísticas e historial** guardados no incluyen las series en cola: bajo esos
   bloques, «+N series sin sincronizar no incluidas» mientras haya pendientes.
 - **Al sincronizar:** se invalidan las mismas consultas que hoy (`ultimo-log`, `historial…`,
@@ -239,57 +258,80 @@ despreciable a ese tamaño.
 ## 9. Fuera de alcance (anotado, no lo corrijo sin que lo pidas)
 
 - **Completar la rutina sin red** (`POST /rutinas/{id}/completar`): se pierde y, además, el
-  servidor usa su propia fecha. Arreglarlo bien implica enviar la fecha del teléfono (cambio de
-  API) y meterlo en una cola. Propuesta: PR aparte. **Decisión tuya** (sección 11, punto 4).
-- Fuentes de Google: propongo servirlas desde la app en este PR (sin ellas la app se ve distinta
-  sin red y es una petición más al abrir). Si prefieres no tocarlo, lo saco.
+  servidor usa su propia fecha. Va en el **siguiente PR**, justo después de este (decisión 4).
+- La precaché del service worker ya pesaba ~9 MB antes de este cambio, por las imágenes PNG de
+  `public/` (las fuentes añaden 112 KB). Anotado, no lo toco.
 - El progreso del ejercicio en curso (`workoutStore`) sigue sin persistirse (PR aparte ya
   aprobado).
 
-## 10. Plan de la fase 2
+## 10. Qué se implementó (fase 2)
 
-Rama `feat/lectura-offline` desde `main`, commits pequeños:
+Rama `feat/lectura-offline`, commits pequeños:
 
-1. `fix(pwa)`: `getUltimo`/`getActivo` solo devuelven `null` ante 404 (+ prueba).
-2. `chore(pwa)`: `@tanstack/react-query-persist-client` 5.101.0.
-3. `feat(pwa)`: persister en Dexie (`cache_consultas`, versión 2 de la BD), lista blanca de
-   consultas, `maxAge`/`gcTime`, `VERSION_CACHE`, clave por usuario, borrado al cerrar sesión.
-4. `feat(pwa)`: `networkMode: 'offlineFirst'`, estado inicial de red desde `navigator.onLine`,
-   `warmUpApi` y sincronizador sin peticiones cuando no hay red; la pantalla del ejercicio se
-   inicializa con lo que haya.
-5. `feat(pwa)`: indicador «Sin conexión · datos de hace X», acciones desactivadas, «La última
-   vez» con la cola.
-6. `chore(pwa)`: fuentes servidas desde la app; quitar la regla `NetworkFirst` de `api.dorfin.app`.
+1. `fix(pwa)`: `getUltimo`/`getActivo` solo devuelven `null` ante 404; cualquier otro fallo se
+   relanza y no sobrescribe la caché.
+2. `feat(pwa)`: caché de consultas en IndexedDB (`src/lib/db.ts` versión 2 con
+   `cache_consultas`; `src/lib/cacheConsultas.ts`; `ProveedorConsultas`), por usuario, 30 días,
+   `VERSION_CACHE` + `HUELLA_API`, borrado al cerrar sesión o borrar la cuenta.
+3. `feat(pwa)`: sin red no sale nada (`src/lib/red.ts`, interceptor, `offlineFirst`, sin
+   reintentos en modo avión, `warmUpApi` y cola).
+4. `feat(pwa)`: pantalla del ejercicio sin esperas y con mensajes honestos (`src/lib/ultimaVez.ts`).
+5. `feat(pwa)`: indicador «Sin conexión · datos de hace X», estados vacíos honestos y acciones
+   de edición desactivadas.
+6. `chore(pwa)`: fuentes desde la app (`@fontsource`, subconjunto latino); fuera la regla del
+   service worker para `api.dorfin.app` (y se borra su caché `api-cache` al abrir).
 
-Pruebas (las de `lectura-offline.test.tsx` invertidas, más):
+Pruebas (`src/tests/lectura-offline.test.tsx`, 30):
 
-- Cargar con red, cerrar (QueryClient nuevo **y módulos recargados**), reabrir sin red (casos A y
-  B): se ven rutinas, ejercicios, «la última vez» (102,5 kg), racha e historial, con el
-  indicador «datos de hace…».
-- **Abrir sin red y completar una serie de una rutina cargada antes:** Rutinas → detalle →
-  ejercicio → «Completar serie»; queda en la cola con el peso sugerido de la caché; al volver la
-  red se envía una vez y la caché se actualiza.
-- Al abrir con `navigator.onLine === false` no sale ninguna petición (ni `warmUpApi`).
-- Un fallo de red no sobrescribe un dato guardado.
-- Cerrar sesión borra la caché del usuario y **conserva** la cola; otro usuario no ve la caché del
-  anterior.
-- Una caché con otro `VERSION_CACHE` o de más de 30 días se descarta.
-- La migración de Dexie v1 → v2 conserva las series pendientes.
-- Las acciones de edición están desactivadas sin red y muestran el mensaje.
+- **A (sin salida, navigator «online»):** reabrir tras cargar con red muestra rutinas, ejercicios,
+  racha 5 y «La última vez» 102,5 kg con «Sin conexión · datos de hace…»; el ejercicio se
+  inicializa al instante y el fallo de red no borra el dato.
+- **B (modo avión):** ninguna petición; **abrir sin red y completar una serie de una rutina
+  cargada antes** (Rutinas → detalle → ejercicio → «Completar serie»: queda en la cola con
+  102,5 kg y, al volver la red, se envía una vez); `warmUpApi` y la cola esperan al evento
+  `online`; lo no guardado se pide solo al volver la red.
+- **C (sin red y sin caché):** «sin conexión, no hay datos guardados», peso «—», no registra 0 kg;
+  «primer intento» solo si el servidor lo dice; crear rutina desactivado.
+- `getUltimo`/`getActivo`: red ≠ 404. Sin respuesta no se renueva ni se cierra la sesión.
+- Cerrar sesión borra la caché y conserva la cola; otro usuario no ve la del anterior (ni con la
+  app abierta); caché con otra versión o de más de 30 días descartada; lista de consultas;
+  migración de Dexie v1 → v2 sin perder series.
+- Texto del indicador; fuentes y service worker; huella de la API.
+- Cola: «+N series sin sincronizar no incluidas» bajo la racha; «La última vez» muestra una serie
+  de un entreno anterior que sigue en la cola («En el teléfono · sin sincronizar») y el peso
+  sugerido coincide.
 
-## 11. Decisiones que necesito
+Con el código anterior el archivo ni siquiera carga (los módulos nuevos no existen). Para
+comprobar que no fallan solo por eso, se ejecutó sobre `main` añadiendo únicamente los archivos
+nuevos (caché, red, proveedor, indicador): fallan 19 de 30. Las 11 restantes son las que
+dependen solo de esos archivos nuevos (por ejemplo, restaurar la caché) o que ya pasaban antes
+(la sesión no se cierra sin respuesta).
 
-1. **Opción A** (persistir la caché de TanStack en IndexedDB con Dexie y
-   `@tanstack/react-query-persist-client`).
-2. La lista de la sección 3 (¿incluir `mesociclo-activo`, con medidas corporales?).
-3. 30 días de duración y `VERSION_CACHE` manual con prueba de huella (en vez del hash del commit).
-4. «Completar rutina» sin red: ¿PR aparte (recomendado) o en este?
-5. Servir las fuentes desde la app y quitar la regla del service worker para `api.dorfin.app`
-   (dime también si `VITE_API_URL` en Vercel es ese dominio).
+## 11. Decisiones (12-12-2026)
+
+1. **Opción A:** caché de consultas en IndexedDB con `@tanstack/react-query-persist-client` y
+   Dexie, lista fija, separada por usuario, `networkMode: 'offlineFirst'`.
+2. **Mesociclo activo incluido**, con sus medidas, con las mismas reglas (por usuario, borrado al
+   cerrar sesión).
+3. **30 días y `VERSION_CACHE` manual** con la prueba que avisa si se olvida. No se borra la caché
+   en cada despliegue: si el service worker se actualiza y se abre la app después sin red,
+   quedaría vacía.
+4. **«Completar rutina» sin red:** siguiente PR, justo después de este.
+5. **Fuentes desde la app** y fuera la regla del service worker para `api.dorfin.app`
+   (`VITE_API_URL` en producción: `https://dorfin-api.onrender.com`, confirmado en el bundle).
+
+Además, en este PR:
+
+- `getUltimo` y `getActivo` distinguen «el servidor dice que no hay datos» (404 o lista vacía) de
+  «no hay red»; un fallo de red nunca se convierte en «sin datos» ni sobrescribe la caché.
+- La pantalla del ejercicio nunca dice «Sin registro previo — primer intento» ni sugiere 0 kg si el
+  dato no se pudo cargar: muestra el de la caché o un mensaje honesto.
+- Sin red, la pantalla del ejercicio deja registrar la serie enseguida.
+- Con `navigator.onLine === false` no salen `warmUpApi`, consultas ni envíos de la cola.
 
 No hay cambio de esquema en Neon.
 
-## 12. Cómo se comprobará en el iPhone (resumen; los pasos detallados irán en el PR)
+## 12. Cómo se comprobará en el iPhone (los pasos detallados están en el PR)
 
 1. Abrir DORFIN con red, recorrer Rutinas → una rutina → un ejercicio, Perfil e Historial.
 2. Cerrar la app desde el selector de apps, activar el modo avión (wifi también apagado) y
