@@ -1,4 +1,9 @@
+import type { AxiosError } from 'axios'
 import apiClient from './client'
+
+/** «El servidor dice que no hay» (404) frente a cualquier otro fallo, que se relanza:
+ * un fallo de red nunca se convierte en «sin datos» ni sobrescribe la caché. */
+const es404 = (e: unknown) => (e as AxiosError)?.response?.status === 404
 import type {
   TrainingLog, TrainingLogCreate,
   Exercise, Routine, RoutineCreate,
@@ -27,8 +32,9 @@ export const trainingLogsApi = {
     try {
       const { data } = await apiClient.get<TrainingLog>(`/training-logs/ultimo/${ejercicioId}`)
       return data
-    } catch {
-      return null
+    } catch (e) {
+      if (es404(e)) return null
+      throw e
     }
   },
 
@@ -142,8 +148,9 @@ export const mesociclosApi = {
     try {
       const { data } = await apiClient.get<Mesociclo>('/mesociclos/activo')
       return data
-    } catch {
-      return null
+    } catch (e) {
+      if (es404(e)) return null
+      throw e
     }
   },
 

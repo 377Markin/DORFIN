@@ -30,6 +30,10 @@ export function SincronizadorSeries() {
     qc.invalidateQueries({ queryKey: ['historial-ejercicio-nombre'] })
     qc.invalidateQueries({ queryKey: ['streak'] })
     qc.invalidateQueries({ queryKey: ['stats'] })
+    // También lo que muestra el historial y el estado de las rutinas (y se guarda en el teléfono).
+    qc.invalidateQueries({ queryKey: ['historial-semanal'] })
+    qc.invalidateQueries({ queryKey: ['routines'] })
+    qc.invalidateQueries({ queryKey: ['routine'] })
     const tardias = r.enviadas.filter((s) => Date.now() - s.creada_en > AVISO_MS).length
     if (tardias > 0) toast.success(tardias === 1 ? '✓ 1 serie sincronizada' : `✓ ${tardias} series sincronizadas`)
   }), [qc])
@@ -123,6 +127,17 @@ const ESTILO: Record<EstadoSerie, { icono: string; clase: string }> = {
 }
 
 /** Estado de cada serie completada: «S1 ✓ sincronizada», «S2 ⏳ pendiente», «S3 ⚠ error». */
+/** Bajo racha, estadísticas e historial: lo que viene del servidor aún no incluye la cola. */
+export function NotaSinSincronizar({ className = '' }: { className?: string }) {
+  const n = useColaStore((s) => s.pendientes.filter((p) => p.estado === 'pendiente').length)
+  if (n === 0) return null
+  return (
+    <p className={`text-[11px] text-yellow-300/90 ${className}`}>
+      +{n} {n === 1 ? 'serie sin sincronizar no incluida' : 'series sin sincronizar no incluidas'}
+    </p>
+  )
+}
+
 export function EstadoSeries({ series }: { series: { serieNum: number; idCliente?: string }[] }) {
   const pendientes = useColaStore((s) => s.pendientes)
   const conId = series.filter((s) => s.idCliente)

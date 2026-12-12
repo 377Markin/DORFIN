@@ -3,10 +3,12 @@ import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { ChevronLeft, Dumbbell, Plus, X, Check, Trash2 } from 'lucide-react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useIsRestoring } from '@tanstack/react-query'
 import { routinesApi, rutinaEjerciciosApi } from '@/lib/api'
 import { Skeleton, EmptyState } from '@/components/shared'
 import type { RutinaEjercicio } from '@/lib/api'
 import { useAuthStore } from '@/lib/stores/authStore'
+import { useSinConexion, exigirConexion } from '@/lib/red'
 
 export default function RutinaDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -15,6 +17,9 @@ export default function RutinaDetailPage() {
   const qc = useQueryClient()
 
   const user = useAuthStore((s) => s.user)
+  // Sin conexión: se ve lo guardado y se entrena; añadir o borrar ejercicios necesita el servidor.
+  const sinConexion = useSinConexion()
+  const conRed = <A extends unknown[]>(f: (...a: A) => void) => exigirConexion(sinConexion, f)
   const [showForm, setShowForm]       = useState(false)
   const [nombre, setNombre]           = useState('')
   const [musculo, setMusculo]         = useState('')
@@ -43,17 +48,22 @@ export default function RutinaDetailPage() {
     }
   }, [location.state])
 
-  const { data: routine, isLoading: loadingRoutine } = useQuery({
+  const restaurando = useIsRestoring()
+  const { data: routine, isLoading: cargandoRutina } = useQuery({
     queryKey: ['routine', id],
     queryFn: () => routinesApi.getById(Number(id)),
     enabled: !!id,
   })
 
-  const { data: ejercicios, isLoading: loadingEjercicios } = useQuery({
+  const { data: ejercicios, isLoading: cargandoEjercicios } = useQuery({
     queryKey: ['rutina-ejercicios', id],
     queryFn: () => rutinaEjerciciosApi.list(Number(id)),
     enabled: !!id,
   })
+
+  // Mientras se restaura la caché del teléfono, cuenta como «cargando» (no «sin datos»).
+  const loadingRoutine = cargandoRutina || restaurando
+  const loadingEjercicios = cargandoEjercicios || restaurando
 
   // Todas las rutinas del usuario para sacar ejercicios sugeridos
   const { data: todasRutinas } = useQuery({
@@ -214,13 +224,21 @@ export default function RutinaDetailPage() {
       <div className="px-5 space-y-3">
         {loadingEjercicios ? (
           Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-16 w-full" />)
-        ) : ejercicios?.length === 0 ? (
+        ) : ejercicios === undefined ? (
+          <EmptyState
+            icon={sinConexion ? '📵' : '⚠️'}
+            title={sinConexion ? 'Sin conexión' : 'No se pudieron cargar los ejercicios'}
+            subtitle={sinConexion
+              ? 'Abre esta rutina una vez con internet para tenerla en el teléfono.'
+              : 'Inténtalo de nuevo en un momento.'}
+          />
+        ) : ejercicios.length === 0 ? (
           <EmptyState
             icon="🏋️"
             title="No hay ejercicios"
             subtitle="Agrega ejercicios a esta rutina"
             action={
-              <button onClick={() => setShowForm(true)} className="btn-primary">
+              <button onClick={conRed(() => setShowForm(true))} className={`btn-primary ${sinConexion ? 'opacity-50' : ''}`}>
                 <Plus size={16} className="inline mr-2" /> Agregar ejercicio
               </button>
             }
@@ -260,7 +278,7 @@ export default function RutinaDetailPage() {
                     </p>
                   </button>
 
-                  <button onClick={() => deleteMutation.mutate(ej.id)} className="p-2 rounded-lg hover:bg-dorfin-surface transition-colors">
+                  <button onClick={conRed(() => deleteMutation.mutate(ej.id))} aria-label="Borrar ejercicio" className={`p-2 rounded-lg hover:bg-dorfin-surface transition-colors ${sinConexion ? 'opacity-40' : ''}`}>
                     <Trash2 size={15} className="text-dorfin-faint" />
                   </button>
                 </motion.div>
@@ -280,8 +298,8 @@ export default function RutinaDetailPage() {
 
             <motion.button
               whileTap={{ scale: 0.97 }}
-              onClick={() => setShowForm(true)}
-              className="w-full card border-dashed border-dorfin-border p-4 flex items-center justify-center gap-2 text-dorfin-muted hover:text-dorfin-text hover:border-dorfin-purple transition-colors"
+              onClick={conRed(() => setShowForm(true))}
+              className={`w-full card border-dashed border-dorfin-border p-4 flex items-center justify-center gap-2 text-dorfin-muted hover:text-dorfin-text hover:border-dorfin-purple transition-colors ${sinConexion ? 'opacity-50' : ''}`}
             >
               <Plus size={18} /> Agregar ejercicio
             </motion.button>
@@ -418,7 +436,7 @@ export default function RutinaDetailPage() {
               </div>
 
               <button
-                onClick={handleCreate}
+                onClick={conRed(handleCreate)}
                 disabled={createMutation.isPending || !nombre.trim()}
                 className="btn-primary w-full flex items-center justify-center gap-2"
               >

@@ -1,0 +1,552 @@
+/**
+ * Lectura sin conexión (docs/arquitectura/lectura-offline.md).
+ *
+ * Son las pruebas del diagnóstico, invertidas: con el código anterior (14ba70f) fallan y con
+ * la caché guardada en el teléfono pasan. Servidor simulado con un adaptador de axios e
+ * IndexedDB en memoria (fake-indexeddb); sin red ni datos reales.
+ *
+ * «Cerrar la app» = desmontar todo, tirar el QueryClient y el estado en memoria (lo que hace
+ * iOS al matar la PWA). Quedan localStorage e IndexedDB. «Reabrir» = QueryClient nuevo.
+ * Dos formas de no tener red:
+ *   A. navigator dice «online» pero no hay salida (abrir ya sin red en iOS, wifi sin internet):
+ *      cada petición falla con «Network Error».
+ *   B. navigator.onLine === false (modo avión): no debe salir ninguna petición.
+ */
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { resolve } from 'node:path'
+import { AxiosError, type InternalAxiosRequestConfig, type AxiosResponse } from 'axios'
+import { onlineManager, type Query, type QueryClient } from '@tanstack/react-query'
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import Dexie from 'dexie'
+
+import apiClient, { warmUpApi } from '@/lib/api/client'
+import { trainingLogsApi, mesociclosApi } from '@/lib/api'
+import { createQueryClient } from '@/lib/queryClient'
+import { useAuthStore } from '@/lib/stores/authStore'
+import { useWorkoutStore } from '@/lib/stores/workoutStore'
+import { db } from '@/lib/db'
+import { sincronizador, useColaStore, iniciarSincronizador, refrescarCola, type SeriePendiente } from '@/lib/sync'
+import { iniciarEstadoDeRed, useRedStore } from '@/lib/red'
+import {
+  HUELLA_API, MAX_EDAD_CACHE_MS, VERSION_CACHE, claveCache, debePersistir, persistencia,
+} from '@/lib/cacheConsultas'
+import { cerrarSesionLocal } from '@/lib/hooks'
+import { ProveedorConsultas } from '@/components/shared/ProveedorConsultas'
+import { IndicadorSinConexion, textoSinConexion } from '@/components/shared/IndicadorSinConexion'
+import { SincronizadorSeries } from '@/components/shared/SeriesPendientes'
+import RutinasPage from '@/pages/RutinasPage'
+import RutinaDetailPage from '@/pages/RutinaDetailPage'
+import EjercicioPage from '@/pages/EjercicioPage'
+import HomePage from '@/pages/HomePage'
+
+// ── Servidor simulado ─────────────────────────────────────────
+const RUTINAS = [{ id: 1, usuario_id: 7, nombre: 'Pierna pesada', dia: 1, completado_hoy: false }]
+const EJERCICIOS = [{ id: 3, rutina_id: 1, nombre: 'Sentadilla', musculo: 'Pierna', series: 4, descanso: 90, rir_objetivo: [2, 2, 1, 1] }]
+const HISTORIAL = { ejercicio_nombre: 'Sentadilla', logs: [{ fecha: '2026-12-10', peso: 102.5, repeticiones: 5, rir: 2, series: 1 }] }
+const ULTIMO = { id: 9, usuario_id: 7, ejercicio_id: 3, series: 1, repeticiones: '5', rir: 2, descanso: '90s', anotaciones: '102.5', fecha: '2026-12-10' }
+
+const ok = (config: InternalAxiosRequestConfig, data: unknown, status = 200): Promise<AxiosResponse> =>
+  Promise.resolve({ data, status, statusText: 'OK', headers: {}, config })
+const sinRed = (config: InternalAxiosRequestConfig) => new AxiosError('Network Error', AxiosError.ERR_NETWORK, config)
+const http = (config: InternalAxiosRequestConfig, status: number) =>
+  new AxiosError('HTTP ' + status, String(status), config, {}, { data: {}, status, statusText: '', headers: {}, config })
+
+let peticiones: string[]
+let posts: unknown[]
+let navegadorEnLinea: boolean
+
+function servidorConRed() {
+  peticiones = []
+  apiClient.defaults.adapter = (config) => {
+    peticiones.push(`${config.method?.toUpperCase()} ${config.url}`)
+    const url = config.url ?? ''
+    if (config.method === 'post' && url === '/training-logs/') {
+      const cuerpo = JSON.parse(config.data)
+      posts.push(cuerpo)
+      return ok(config, { ...cuerpo, id: 100 + posts.length, usuario_id: 7 }, 201)
+    }
+    if (url === '/rutinas/') return ok(config, RUTINAS)
+    if (url === '/rutinas/1') return ok(config, RUTINAS[0])
+    if (url === '/rutinas/1/ejercicios/') return ok(config, EJERCICIOS)
+    if (url.includes('/historial/semanal')) return ok(config, [])
+    if (url.includes('/historial')) return ok(config, HISTORIAL)
+    if (url === '/training-logs/ultimo/3') return ok(config, ULTIMO)
+    if (url === '/training-logs/streak') return ok(config, { racha: 5, dias_entrenados: 12, dias_completados: [] })
+    return ok(config, [])
+  }
+}
+
+function servidorSinRed() {
+  peticiones = []
+  apiClient.defaults.adapter = (config) => {
+    peticiones.push(`${config.method?.toUpperCase()} ${config.url}`)
+    return Promise.reject(sinRed(config))
+  }
+}
+
+/** Modo avión: navigator.onLine === false y, como en main.tsx, se alinea TanStack al abrir. */
+function modoAvion() {
+  navegadorEnLinea = false
+  iniciarEstadoDeRed()
+}
+
+// ── La app ────────────────────────────────────────────────────
+type Entrada = string | { pathname: string; state: unknown }
+
+function abrirApp(entrada: Entrada, { conSincronizador = false } = {}): QueryClient {
+  const qc = createQueryClient()
+  render(
+    <ProveedorConsultas client={qc}>
+      <MemoryRouter initialEntries={[entrada]}>
+        <IndicadorSinConexion />
+        {conSincronizador && <SincronizadorSeries />}
+        <Routes>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/rutinas" element={<RutinasPage />} />
+          <Route path="/rutinas/:id" element={<RutinaDetailPage />} />
+          <Route path="/ejercicio/:id" element={<EjercicioPage />} />
+        </Routes>
+      </MemoryRouter>
+    </ProveedorConsultas>,
+  )
+  return qc
+}
+
+/** Lo que iOS borra al matar la PWA: todo lo que está en memoria. */
+function cerrarApp(qc: QueryClient) {
+  cleanup()
+  qc.clear()
+  useWorkoutStore.getState().resetWorkout()
+  useColaStore.setState({ pendientes: [], sincronizadas: [], cargada: false, requiereSesion: false, sincronizando: false })
+  useRedStore.setState({ sinRespuesta: false })
+  onlineManager.setOnline(true) // TanStack arranca siempre en «online»
+}
+
+async function cacheGuardada(usuarioId = 7): Promise<string> {
+  const fila = await db.cache_consultas.get(claveCache(usuarioId))
+  return fila ? JSON.stringify(fila.cliente) : ''
+}
+
+/** Sesión con red: Rutinas → Pierna pesada → Sentadilla (como con el dedo). Luego se cierra. */
+async function entrenarConRedYCerrar() {
+  servidorConRed()
+  const qc = abrirApp('/rutinas')
+  fireEvent.click(await screen.findByText('Pierna pesada'))
+  fireEvent.click(await screen.findByText('Sentadilla'))
+  expect(await screen.findByText('La última vez')).toBeInTheDocument()
+  await waitFor(async () => {
+    const c = await cacheGuardada()
+    expect(c).toContain('Pierna pesada')
+    expect(c).toContain('Sentadilla')
+    expect(c).toContain('102.5')
+  })
+  cerrarApp(qc)
+}
+
+const ejercicioDesdeRutina = {
+  pathname: '/ejercicio/3',
+  state: { exercise: { id: 3, nombre: 'Sentadilla', musculo: 'Pierna', descripcion: '' }, series: 4, rutinaId: '1', descanso: 90, rir_objetivo: [2, 2, 1, 1] },
+}
+
+beforeEach(async () => {
+  localStorage.clear()
+  if (!db.isOpen()) await db.open()
+  await db.series_pendientes.clear()
+  await db.cache_consultas.clear()
+  peticiones = []
+  posts = []
+  navegadorEnLinea = true
+  vi.spyOn(navigator, 'onLine', 'get').mockImplementation(() => navegadorEnLinea)
+  onlineManager.setOnline(true)
+  useRedStore.setState({ sinRespuesta: false })
+  useColaStore.setState({ pendientes: [], sincronizadas: [], cargada: false, requiereSesion: false, sincronizando: false })
+  persistencia.esperaMs = 5
+  sincronizador.intervaloMs = 40
+  useAuthStore.getState().setAuth({ id: 7, nombre: 'Atleta', email: 'atleta@example.com' } as any, 'tok', 'ref')
+  useWorkoutStore.getState().resetWorkout()
+})
+
+afterEach(() => {
+  cleanup()
+  onlineManager.setOnline(true)
+  useWorkoutStore.getState().resetWorkout()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+// ─────────────────────────────────────────────────────────────
+describe('A. Reabrir sin salida a internet (navigator dice «online»)', () => {
+  it('A1. Rutinas: se ven las guardadas, con «Sin conexión · datos de hace…»', async () => {
+    await entrenarConRedYCerrar()
+    servidorSinRed()
+    // Como main.tsx: warmUpApi falla sin llegar al servidor → se sabe que no hay salida.
+    await warmUpApi(vi.fn().mockRejectedValue(new TypeError('Load failed')) as unknown as typeof fetch)
+    abrirApp('/rutinas')
+
+    expect(await screen.findByText('Pierna pesada')).toBeInTheDocument()
+    expect(await screen.findByText(/Sin conexión · datos de hace/)).toBeInTheDocument()
+    expect(screen.queryByText('Sin rutinas aún')).not.toBeInTheDocument()
+  })
+
+  it('A2. Detalle de rutina: se ven sus ejercicios', async () => {
+    await entrenarConRedYCerrar()
+    servidorSinRed()
+    abrirApp('/rutinas/1')
+    expect(await screen.findByText('Sentadilla')).toBeInTheDocument()
+  })
+
+  it('A3. Inicio: la racha guardada (5), no 0', async () => {
+    servidorConRed()
+    const qc = abrirApp('/')
+    expect((await screen.findAllByText('5')).length).toBeGreaterThan(0)
+    await waitFor(async () => expect(await cacheGuardada()).toContain('"racha":5'))
+    cerrarApp(qc)
+
+    servidorSinRed()
+    abrirApp('/')
+    expect((await screen.findAllByText('5')).length).toBeGreaterThan(0)
+    expect(screen.queryAllByText('0')).toHaveLength(0)
+  })
+
+  it('A4. Ejercicio: «La última vez» y peso sugerido de la caché, al instante; el fallo de red no los borra', async () => {
+    await entrenarConRedYCerrar()
+    servidorSinRed()
+    abrirApp(ejercicioDesdeRutina)
+
+    expect(await screen.findByText('102.5KG / 5 REPS / RIR 2')).toBeInTheDocument()
+    // Antes: ~39 s de reintentos y luego 0 kg. Ahora se inicializa enseguida con lo guardado.
+    await waitFor(() => expect(useWorkoutStore.getState().activeExercise?.sets[0]).toMatchObject({ peso: 102.5, repeticiones: 5 }))
+    // Las consultas sí lo intentaron y fallaron, pero no sobrescribieron el dato.
+    await waitFor(() => expect(peticiones.some((p) => p.includes('/historial'))).toBe(true))
+    await waitFor(() => expect(peticiones.some((p) => p.includes('/ultimo/3'))).toBe(true))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(screen.getByText('102.5KG / 5 REPS / RIR 2')).toBeInTheDocument()
+    expect(screen.queryByText(/Sin registro previo/)).not.toBeInTheDocument()
+    expect(await cacheGuardada()).toContain('102.5')
+  })
+})
+
+describe('B. Reabrir en modo avión (navigator.onLine === false)', () => {
+  it('B1. Rutinas: ninguna petición y se ven las guardadas', async () => {
+    await entrenarConRedYCerrar()
+    servidorSinRed()
+    modoAvion()
+    abrirApp('/rutinas')
+
+    expect(await screen.findByText('Pierna pesada')).toBeInTheDocument()
+    expect(screen.getByText(/Sin conexión · datos de hace/)).toBeInTheDocument()
+    await new Promise((r) => setTimeout(r, 100))
+    expect(peticiones).toEqual([])
+  })
+
+  it('B2. Abrir sin red y completar una serie de una rutina cargada antes; al volver la red se envía una vez', async () => {
+    await entrenarConRedYCerrar()
+    servidorConRed() // el servidor existe, pero el teléfono no tiene red
+    peticiones = []
+    modoAvion()
+    abrirApp('/rutinas', { conSincronizador: true })
+
+    fireEvent.click(await screen.findByText('Pierna pesada'))
+    fireEvent.click(await screen.findByText('Sentadilla'))
+    expect(await screen.findByText('102.5KG / 5 REPS / RIR 2')).toBeInTheDocument()
+    fireEvent.click(await screen.findByText('Saltar aproximación'))
+    await waitFor(() => expect(useWorkoutStore.getState().activeExercise).not.toBeNull())
+    fireEvent.click(await screen.findByText('Completar serie'))
+
+    await waitFor(async () => expect(await db.series_pendientes.count()).toBe(1))
+    const [serie] = await db.series_pendientes.toArray()
+    expect(serie.cuerpo).toMatchObject({ ejercicio_id: 3, anotaciones: '102.5', repeticiones: '5' })
+    await waitFor(() => expect(useWorkoutStore.getState().restTimerActive).toBe(true))
+    await new Promise((r) => setTimeout(r, 150)) // varios intervalos del sincronizador
+    expect(peticiones).toEqual([]) // nada salió a la red
+
+    navegadorEnLinea = true
+    window.dispatchEvent(new Event('online'))
+    await waitFor(async () => expect(await db.series_pendientes.count()).toBe(0))
+    expect(posts).toHaveLength(1)
+    expect(posts[0]).toMatchObject({ id_cliente: serie.id_cliente, anotaciones: '102.5' })
+  })
+
+  it('B3. warmUpApi no sale sin red; despierta la API cuando vuelve', async () => {
+    navegadorEnLinea = false
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{}'))
+    await warmUpApi(fetchMock as unknown as typeof fetch)
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    navegadorEnLinea = true
+    window.dispatchEvent(new Event('online'))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
+  })
+
+  it('B4. Las consultas no salen a la red con navigator.onLine === false', async () => {
+    servidorSinRed()
+    modoAvion()
+    abrirApp('/rutinas')
+    await new Promise((r) => setTimeout(r, 100))
+    expect(peticiones).toEqual([])
+  })
+
+  it('B6. Al volver la red, lo que no estaba guardado se pide solo', async () => {
+    servidorConRed()
+    peticiones = []
+    modoAvion()
+    abrirApp('/rutinas')
+    await waitFor(() => expect(screen.getByText('Abre DORFIN una vez con internet para tener tus rutinas en el teléfono.')).toBeInTheDocument())
+    expect(peticiones).toEqual([])
+
+    navegadorEnLinea = true
+    window.dispatchEvent(new Event('online'))
+    expect(await screen.findByText('Pierna pesada')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText(/Sin conexión/)).not.toBeInTheDocument())
+  })
+
+  it('B5. La cola no intenta enviar con navigator.onLine === false', async () => {
+    servidorConRed()
+    peticiones = []
+    const serie: SeriePendiente = {
+      id_cliente: 'id-ficticio-1', usuario_id: 7, nombre: 'Sentadilla', creada_en: Date.now(), intentos: 0, estado: 'pendiente',
+      cuerpo: { ejercicio_id: 3, series: 1, repeticiones: '5', rir: 2, descanso: '90s', anotaciones: '100', fecha: '2026-12-12', id_cliente: 'id-ficticio-1' },
+    }
+    await db.series_pendientes.add(serie)
+    navegadorEnLinea = false
+    const parar = iniciarSincronizador()
+    await new Promise((r) => setTimeout(r, 150))
+    expect(peticiones).toEqual([])
+    expect(await db.series_pendientes.count()).toBe(1)
+
+    navegadorEnLinea = true
+    window.dispatchEvent(new Event('online'))
+    await waitFor(async () => expect(await db.series_pendientes.count()).toBe(0))
+    expect(posts).toHaveLength(1)
+    parar()
+  })
+})
+
+describe('C. Sin red y sin nada guardado: mensajes honestos', () => {
+  it('C1. Ejercicio: «sin conexión, no hay datos guardados», peso «—» y se puede entrenar enseguida', async () => {
+    servidorSinRed()
+    abrirApp(ejercicioDesdeRutina)
+
+    expect(await screen.findByText('Sin conexión · no hay datos guardados de este ejercicio')).toBeInTheDocument()
+    expect(screen.queryByText(/Sin registro previo/)).not.toBeInTheDocument()
+    // Se inicializa al primer fallo, sin los ~39 s de reintentos.
+    await waitFor(() => expect(useWorkoutStore.getState().activeExercise).not.toBeNull())
+
+    fireEvent.click(screen.getByText('Saltar aproximación'))
+    expect(await screen.findByText('—')).toBeInTheDocument() // no sugiere 0 kg
+    // Sin indicar el peso no registra una serie de 0 kg.
+    fireEvent.click(screen.getByText('Completar serie'))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(await db.series_pendientes.count()).toBe(0)
+  })
+
+  it('C2. Ejercicio en modo avión: también se inicializa enseguida (antes se quedaba en pausa)', async () => {
+    servidorSinRed()
+    modoAvion()
+    abrirApp(ejercicioDesdeRutina)
+    await waitFor(() => expect(useWorkoutStore.getState().activeExercise).not.toBeNull())
+    expect(screen.getByText('Sin conexión · no hay datos guardados de este ejercicio')).toBeInTheDocument()
+  })
+
+  it('C3. Rutinas: dice «Sin conexión» en vez de quedar en blanco', async () => {
+    servidorSinRed()
+    modoAvion()
+    abrirApp('/rutinas')
+    await waitFor(() => expect(screen.getByText('Abre DORFIN una vez con internet para tener tus rutinas en el teléfono.')).toBeInTheDocument())
+  })
+
+  it('C4. Si el servidor dice que no hay registros, sí es «primer intento»', async () => {
+    servidorConRed()
+    const base = apiClient.defaults.adapter as (c: InternalAxiosRequestConfig) => Promise<AxiosResponse>
+    apiClient.defaults.adapter = (config) => {
+      if (config.url?.includes('/historial')) return ok(config, { ejercicio_nombre: 'Sentadilla', logs: [] })
+      if (config.url === '/training-logs/ultimo/3') return Promise.reject(http(config, 404))
+      return base(config)
+    }
+    abrirApp(ejercicioDesdeRutina)
+    expect(await screen.findByText(/Sin registro previo — primer intento/)).toBeInTheDocument()
+  })
+
+  it('C5. Sin conexión, crear una rutina está desactivado', async () => {
+    await entrenarConRedYCerrar()
+    servidorSinRed()
+    modoAvion()
+    abrirApp('/rutinas')
+    fireEvent.click(await screen.findByText('Agregar día'))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(screen.queryByText('Nueva rutina')).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+  })
+})
+
+describe('API: «no hay datos» frente a «no hay red»', () => {
+  it('getUltimo: un fallo de red se relanza; un 404 es «sin registro»', async () => {
+    servidorSinRed()
+    await expect(trainingLogsApi.getUltimo(3)).rejects.toMatchObject({ code: AxiosError.ERR_NETWORK })
+    apiClient.defaults.adapter = (config) => Promise.reject(http(config, 404))
+    await expect(trainingLogsApi.getUltimo(3)).resolves.toBeNull()
+  })
+
+  it('getActivo: un fallo de red se relanza; un 404 es «sin mesociclo»', async () => {
+    servidorSinRed()
+    await expect(mesociclosApi.getActivo()).rejects.toMatchObject({ code: AxiosError.ERR_NETWORK })
+    apiClient.defaults.adapter = (config) => Promise.reject(http(config, 404))
+    await expect(mesociclosApi.getActivo()).resolves.toBeNull()
+  })
+
+  it('sin respuesta no se intenta renovar la sesión ni se cierra (la renovación solo sale tras un 401)', async () => {
+    servidorSinRed()
+    abrirApp('/rutinas')
+    await waitFor(() => expect(peticiones.length).toBeGreaterThan(0))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(peticiones.some((p) => p.includes('/auth/refresh'))).toBe(false)
+    expect(useAuthStore.getState().isAuthenticated).toBe(true)
+  })
+})
+
+describe('Caché por usuario, cierre de sesión y versión', () => {
+  it('cerrar sesión borra la caché del usuario y conserva la cola de series', async () => {
+    await entrenarConRedYCerrar()
+    await db.series_pendientes.add({
+      id_cliente: 'id-ficticio-2', usuario_id: 7, nombre: 'Sentadilla', creada_en: Date.now(), intentos: 0, estado: 'pendiente',
+      cuerpo: { ejercicio_id: 3, series: 1, repeticiones: '5', rir: 2, descanso: '90s', anotaciones: '100', fecha: '2026-12-12', id_cliente: 'id-ficticio-2' },
+    })
+    servidorSinRed()
+    const qc = abrirApp('/rutinas')
+    expect(await screen.findByText('Pierna pesada')).toBeInTheDocument()
+
+    cerrarSesionLocal(qc)
+    await waitFor(async () => expect(await db.cache_consultas.get(claveCache(7))).toBeUndefined())
+    await new Promise((r) => setTimeout(r, 50)) // una escritura ya programada no la vuelve a crear
+    expect(await db.cache_consultas.get(claveCache(7))).toBeUndefined()
+    expect(await db.series_pendientes.count()).toBe(1)
+  })
+
+  it('otro usuario no ve la caché del anterior, y esa caché se borra', async () => {
+    await entrenarConRedYCerrar()
+    useAuthStore.getState().setAuth({ id: 8, nombre: 'Otra', email: 'otra@example.com' } as any, 'tok2', 'ref2')
+    servidorSinRed()
+    modoAvion()
+    abrirApp('/rutinas')
+    await waitFor(() => expect(screen.getByText('Abre DORFIN una vez con internet para tener tus rutinas en el teléfono.')).toBeInTheDocument())
+    expect(screen.queryByText('Pierna pesada')).not.toBeInTheDocument()
+    await waitFor(async () => expect(await db.cache_consultas.get(claveCache(7))).toBeUndefined())
+  })
+
+  it('cambiar de usuario con la app abierta vacía la memoria antes de restaurar', async () => {
+    servidorConRed()
+    abrirApp('/rutinas')
+    expect(await screen.findByText('Pierna pesada')).toBeInTheDocument()
+    servidorSinRed()
+    modoAvion()
+    useAuthStore.getState().setAuth({ id: 8, nombre: 'Otra', email: 'otra@example.com' } as any, 'tok2', 'ref2')
+    await waitFor(() => expect(screen.queryByText('Pierna pesada')).not.toBeInTheDocument())
+    await new Promise((r) => setTimeout(r, 50))
+    expect(await cacheGuardada(8)).not.toContain('Pierna pesada')
+  })
+
+  it.each([
+    ['otra versión de caché', { buster: String(VERSION_CACHE + 1), timestamp: Date.now() }],
+    ['más de 30 días', { buster: String(VERSION_CACHE), timestamp: Date.now() - MAX_EDAD_CACHE_MS - 1000 }],
+  ])('se descarta una caché con %s', async (_, meta) => {
+    await entrenarConRedYCerrar()
+    const fila = (await db.cache_consultas.get(claveCache(7)))!
+    await db.cache_consultas.put({ ...fila, cliente: { ...fila.cliente, ...meta } })
+    servidorSinRed()
+    modoAvion()
+    abrirApp('/rutinas')
+    await waitFor(() => expect(screen.getByText('Abre DORFIN una vez con internet para tener tus rutinas en el teléfono.')).toBeInTheDocument())
+    // Puede quedar una copia nueva (vacía) escrita después; la descartada no vuelve.
+    await new Promise((r) => setTimeout(r, 50))
+    expect(await cacheGuardada()).not.toContain('Pierna pesada')
+  })
+
+  it('solo se guardan consultas de la lista y con éxito', () => {
+    const q = (key: string, status: string, dataUpdatedAt = Date.now()) =>
+      ({ queryKey: [key], state: { status, data: status === 'success' ? [] : undefined, dataUpdatedAt } }) as unknown as Query
+    expect(debePersistir(q('routines', 'success'))).toBe(true)
+    expect(debePersistir(q('mesociclo-activo', 'success'))).toBe(true)
+    expect(debePersistir(q('routines', 'error'))).toBe(false)
+    expect(debePersistir(q('exercises', 'success'))).toBe(false)
+    expect(debePersistir(q('routines-all', 'success'))).toBe(false)
+    expect(debePersistir(q('routines', 'success', Date.now() - MAX_EDAD_CACHE_MS - 1))).toBe(false)
+  })
+
+  it('la base local pasa de la versión 1 a la 2 sin perder las series pendientes', async () => {
+    db.close()
+    await Dexie.delete('dorfin')
+    const v1 = new Dexie('dorfin')
+    v1.version(1).stores({ series_pendientes: '&id_cliente, usuario_id, creada_en' })
+    await v1.open()
+    await v1.table('series_pendientes').add({ id_cliente: 'id-v1', usuario_id: 7, creada_en: 1, estado: 'pendiente' })
+    v1.close()
+
+    await db.open()
+    expect(db.verno).toBe(2)
+    expect(await db.series_pendientes.get('id-v1')).toMatchObject({ usuario_id: 7 })
+    await db.cache_consultas.put({ clave: 'rq-u7', usuario_id: 7, cliente: { buster: '1', timestamp: 1, clientState: { queries: [], mutations: [] } } })
+    expect(await db.cache_consultas.count()).toBe(1)
+  })
+})
+
+describe('Indicador y configuración', () => {
+  it('texto del indicador', () => {
+    const ahora = Date.now()
+    expect(textoSinConexion(null)).toBe('Sin conexión · no hay datos guardados')
+    expect(textoSinConexion(ahora - 10_000, ahora)).toBe('Sin conexión · datos de hace un momento')
+    expect(textoSinConexion(ahora - 2 * 3600_000 - 60_000)).toMatch(/^Sin conexión · datos de hace .*2 horas$/)
+  })
+
+  it('las fuentes se sirven desde la app y el service worker ya no cachea la API', () => {
+    const raiz = resolve(__dirname, '../..')
+    expect(readFileSync(resolve(raiz, 'src/index.css'), 'utf8')).not.toContain('fonts.googleapis.com')
+    expect(readFileSync(resolve(raiz, 'src/main.tsx'), 'utf8')).toContain('@fontsource/dm-sans')
+    const vite = readFileSync(resolve(raiz, 'vite.config.ts'), 'utf8')
+    expect(vite).not.toContain('api\\.dorfin\\.app')
+    expect(vite).not.toContain('NetworkFirst')
+  })
+
+  it('huella de la API: si cambian los tipos o las llamadas, decide si subir VERSION_CACHE', () => {
+    const raiz = resolve(__dirname, '../..')
+    const texto = ['src/types/index.ts', 'src/lib/api/index.ts']
+      .map((f) => readFileSync(resolve(raiz, f), 'utf8').replace(/\r\n/g, '\n'))
+      .join('\n---\n')
+    const huella = createHash('sha256').update(texto).digest('hex').slice(0, 12)
+    expect(
+      huella,
+      'Cambiaron src/types/index.ts o src/lib/api/index.ts. Si cambió la forma de una respuesta ' +
+        'que se guarda en el teléfono, sube VERSION_CACHE en src/lib/cacheConsultas.ts. ' +
+        `En cualquier caso, actualiza HUELLA_API a '${huella}'.`,
+    ).toBe(HUELLA_API)
+  })
+})
+
+describe('Coherencia con la cola de series', () => {
+  it('Inicio avisa de las series en cola que la racha aún no incluye', async () => {
+    servidorConRed()
+    await db.series_pendientes.add({
+      id_cliente: 'id-ficticio-3', usuario_id: 7, nombre: 'Sentadilla', creada_en: Date.now(), intentos: 0, estado: 'pendiente',
+      cuerpo: { ejercicio_id: 3, series: 1, repeticiones: '5', rir: 2, descanso: '90s', anotaciones: '105', fecha: '2026-12-12', id_cliente: 'id-ficticio-3' },
+    })
+    await refrescarCola()
+    abrirApp('/')
+    expect(await screen.findByText('+1 serie sin sincronizar no incluida')).toBeInTheDocument()
+  })
+
+  it('«La última vez» muestra una serie de un entreno anterior que sigue en la cola', async () => {
+    await entrenarConRedYCerrar()
+    await db.series_pendientes.add({
+      id_cliente: 'id-ficticio-4', usuario_id: 7, nombre: 'Sentadilla', creada_en: Date.now() - 86400_000, intentos: 0, estado: 'pendiente',
+      cuerpo: { ejercicio_id: 3, series: 1, repeticiones: '6', rir: 1, descanso: '90s', anotaciones: '105', fecha: '2026-12-11', id_cliente: 'id-ficticio-4' },
+    })
+    servidorSinRed()
+    modoAvion()
+    abrirApp(ejercicioDesdeRutina)
+    expect(await screen.findByText('105KG / 6 REPS / RIR 1')).toBeInTheDocument()
+    expect(screen.getByText('En el teléfono · sin sincronizar')).toBeInTheDocument()
+    await waitFor(() => expect(useWorkoutStore.getState().activeExercise?.sets[0]).toMatchObject({ peso: 105, repeticiones: 6 }))
+  })
+})

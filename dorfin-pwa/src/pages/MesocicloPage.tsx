@@ -7,8 +7,10 @@ import { Skeleton, PageHeader } from '@/components/shared'
 import { differenceInDays, differenceInWeeks, parseISO, format } from 'date-fns'
 import { es } from 'date-fns/locale'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useIsRestoring } from '@tanstack/react-query'
 import { mesociclosApi } from '@/lib/api'
 import { useAuthStore } from '@/lib/stores/authStore'
+import { useSinConexion, exigirConexion } from '@/lib/red'
 import { calcularGrasaCorporal, validarMedidas, type MedidasCorporales } from '@/lib/bodyfat'
 import { CampoMedidaUnificado, ModalAyudaMedida, GRUPOS_MEDIDAS, CAMPOS_OBLIGATORIOS } from '@/components/medidas'
 import { confianzaANivel, LABEL_PRECISION, COLOR_PRECISION } from '@/types'
@@ -599,7 +601,13 @@ function SheetMedidas({ semana, form, setForm, onClose, onGuardar, isPending, us
 }
 
 export default function MesocicloPage() {
-  const { data: meso, isLoading } = useMesocicloActivo()
+  const { data: meso, isLoading: cargandoMeso } = useMesocicloActivo()
+  // Mientras se restaura la caché del teléfono, cuenta como «cargando» (no «sin datos»).
+  const restaurando = useIsRestoring()
+  const isLoading = cargandoMeso || restaurando
+  // Sin conexión se ve el mesociclo guardado; crearlo, extenderlo o guardar medidas necesita el servidor.
+  const sinConexion = useSinConexion()
+  const conRed = <A extends unknown[]>(f: (...a: A) => void) => exigirConexion(sinConexion, f)
   const createMeso = useCreateMesociclo()
   const agregarMedidas = useAgregarMedidas()
   const qc = useQueryClient()
@@ -744,6 +752,7 @@ export default function MesocicloPage() {
 
   function handleGuardarMedidas() {
     if (!meso) return
+    if (sinConexion) { conRed(() => undefined)(); return }
 
     // Convertir form a números, incluyendo TODOS los campos (obligatorios + recomendados + avanzados)
     const medidas: Record<string, number> = {}
@@ -809,6 +818,7 @@ export default function MesocicloPage() {
   }
 
   function handleCreate() {
+    if (sinConexion) { conRed(() => undefined)(); return }
     createMeso.mutate({
       fecha_inicio: new Date().toISOString().split('T')[0],
       peso_inicial: Number(form.peso_inicial) || 0,
@@ -898,6 +908,12 @@ export default function MesocicloPage() {
       <div className="px-5 space-y-5">
         {isLoading ? (
           <><Skeleton className="h-28 w-full" /><Skeleton className="h-52 w-full" /></>
+        ) : meso === undefined && sinConexion ? (
+          <div className="text-center py-12">
+            <p className="text-4xl mb-3">📵</p>
+            <p className="text-dorfin-text font-semibold">Sin conexión</p>
+            <p className="text-dorfin-muted text-sm mt-1">Abre Mesociclo una vez con internet para tenerlo en el teléfono.</p>
+          </div>
         ) : !meso ? (
           <div className="flex flex-col items-center gap-4 py-8">
             <img src="/dorfin-medidas.png" alt="Dorfin" className="w-48 h-48 object-contain drop-shadow-lg" />
@@ -905,7 +921,7 @@ export default function MesocicloPage() {
               <p className="text-dorfin-text font-semibold text-lg">Sin mesociclo activo</p>
               <p className="text-dorfin-muted text-sm mt-1">Crea tu primer ciclo de entrenamiento</p>
             </div>
-            <button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2">
+            <button onClick={conRed(() => setShowCreate(true))} className={`btn-primary flex items-center gap-2 ${sinConexion ? 'opacity-50' : ''}`}>
               <Plus size={16} /> Crear mesociclo
             </button>
           </div>
@@ -1275,7 +1291,7 @@ export default function MesocicloPage() {
                       ))}
                     </div>
                   </div>
-                  <button onClick={() => extenderMutation.mutate({ semanas_extra: Number(semanasExtra), meta: nuevaMeta })}
+                  <button onClick={conRed(() => extenderMutation.mutate({ semanas_extra: Number(semanasExtra), meta: nuevaMeta }))}
                     disabled={extenderMutation.isPending || !nuevaMeta}
                     className="btn-primary w-full flex items-center justify-center gap-2">
                     {extenderMutation.isPending

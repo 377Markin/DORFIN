@@ -4,9 +4,12 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { Plus, Dumbbell, Moon, Trash2, X, Check, History, ChevronDown, ChevronUp } from 'lucide-react'
 import { useRoutines, useCreateRoutine, useDeleteRoutine } from '@/lib/hooks'
 import { useMutation, useQuery } from '@tanstack/react-query'
+import { useIsRestoring } from '@tanstack/react-query'
 import { routinesApi, trainingLogsApi } from '@/lib/api'
 import { EmptyState, Skeleton, PageHeader } from '@/components/shared'
+import { NotaSinSincronizar } from '@/components/shared/SeriesPendientes'
 import { useQueryClient } from '@tanstack/react-query'
+import { useSinConexion, exigirConexion, navegadorSinRed } from '@/lib/red'
 
 const MUSCLE_GROUPS = [
   'Pectoral, hombro y tríceps',
@@ -74,6 +77,7 @@ function HistorialSheet({ onClose }: { onClose: () => void }) {
           </div>
           <button onClick={onClose}><X size={20} className="text-dorfin-muted" /></button>
         </div>
+        <NotaSinSincronizar className="-mt-4 mb-4" />
 
         {isLoading ? (
           <div className="space-y-3">
@@ -166,8 +170,14 @@ function HistorialSheet({ onClose }: { onClose: () => void }) {
 export default function RutinasPage() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
-  const { data: routines, isLoading } = useRoutines()
+  const { data: routines, isLoading: cargandoRutinas } = useRoutines()
+  // Mientras se restaura la caché del teléfono, cuenta como «cargando» (no «sin datos»).
+  const restaurando = useIsRestoring()
+  const isLoading = cargandoRutinas || restaurando
   const qc = useQueryClient()
+  // Sin conexión: se ve lo guardado y se entrena; crear o editar rutinas necesita el servidor.
+  const sinConexion = useSinConexion()
+  const conRed = <A extends unknown[]>(f: (...a: A) => void) => exigirConexion(sinConexion, f)
   const [showHistorial, setShowHistorial] = useState(false)
 
 // Detectar ciclo completo y resetear después de 5 horas
@@ -186,7 +196,7 @@ export default function RutinasPage() {
       } else {
         const completadoEn = parseInt(yaGuardado)
         const cincoHoras = 5 * 60 * 60 * 1000
-        if (Date.now() - completadoEn >= cincoHoras) {
+        if (Date.now() - completadoEn >= cincoHoras && !navegadorSinRed()) {
           // Han pasado 5 horas — resetear
           localStorage.removeItem(CICLO_KEY)
           routinesApi.resetCiclo().then(() => {
@@ -250,13 +260,21 @@ export default function RutinasPage() {
       <div className="px-5 space-y-3">
         {isLoading ? (
           Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-24 w-full" />)
-        ) : routines?.length === 0 ? (
+        ) : routines === undefined ? (
+          <EmptyState
+            icon={sinConexion ? '📵' : '⚠️'}
+            title={sinConexion ? 'Sin conexión' : 'No se pudieron cargar tus rutinas'}
+            subtitle={sinConexion
+              ? 'Abre DORFIN una vez con internet para tener tus rutinas en el teléfono.'
+              : 'Inténtalo de nuevo en un momento.'}
+          />
+        ) : routines.length === 0 ? (
           <EmptyState
             icon="📋"
             title="Sin rutinas aún"
             subtitle="Crea tu primera rutina para comenzar"
             action={
-              <button onClick={() => setShowForm(true)} className="btn-primary">
+              <button onClick={conRed(() => setShowForm(true))} className={`btn-primary ${sinConexion ? 'opacity-50' : ''}`}>
                 Crear rutina
               </button>
             }
@@ -298,7 +316,7 @@ export default function RutinasPage() {
                     </h3>
                     {isRest && !isRestDone && (
                       <button
-                        onClick={(e) => { e.stopPropagation(); registrarDescansoMutation.mutate(routine.id) }}
+                        onClick={(e) => { e.stopPropagation(); conRed(() => registrarDescansoMutation.mutate(routine.id))() }}
                         className="mt-2 text-xs bg-dorfin-bg/20 hover:bg-dorfin-bg/30 text-dorfin-bg border border-dorfin-bg/20 rounded-lg px-3 py-1 transition-colors"
                       >
                         ✓ Registrar descanso de hoy
@@ -309,8 +327,9 @@ export default function RutinasPage() {
                     )}
                   </div>
                   <button
-                    onClick={(e) => { e.stopPropagation(); deleteMutation.mutate(routine.id) }}
-                    className={`p-2 rounded-lg transition-colors ${isFirst ? 'hover:bg-black/10' : 'hover:bg-dorfin-surface'}`}
+                    onClick={(e) => { e.stopPropagation(); conRed(() => deleteMutation.mutate(routine.id))() }}
+                    aria-label="Borrar rutina"
+                    className={`p-2 rounded-lg transition-colors ${isFirst ? 'hover:bg-black/10' : 'hover:bg-dorfin-surface'} ${sinConexion ? 'opacity-40' : ''}`}
                   >
                     <Trash2 size={15} className={isFirst ? 'text-dorfin-bg/60' : 'text-dorfin-faint'} />
                   </button>
@@ -323,8 +342,8 @@ export default function RutinasPage() {
         {!showForm && (routines?.length ?? 0) > 0 && (
           <motion.button
             whileTap={{ scale: 0.97 }}
-            onClick={() => setShowForm(true)}
-            className="w-full card border-dashed border-dorfin-border p-4 flex items-center justify-center gap-2 text-dorfin-muted hover:text-dorfin-text hover:border-dorfin-purple transition-colors"
+            onClick={conRed(() => setShowForm(true))}
+            className={`w-full card border-dashed border-dorfin-border p-4 flex items-center justify-center gap-2 text-dorfin-muted hover:text-dorfin-text hover:border-dorfin-purple transition-colors ${sinConexion ? 'opacity-50' : ''}`}
           >
             <Plus size={18} /> Agregar día
           </motion.button>
@@ -363,7 +382,7 @@ export default function RutinasPage() {
               </div>
               <input placeholder="O escribe un nombre personalizado" value={nombre}
                 onChange={(e) => setNombre(e.target.value)} className="input-field" />
-              <button onClick={handleCreate}
+              <button onClick={conRed(handleCreate)}
                 disabled={createMutation.isPending || !nombre.trim()}
                 className="btn-primary w-full flex items-center justify-center gap-2">
                 <Check size={18} /> Crear día

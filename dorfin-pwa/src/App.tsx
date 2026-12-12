@@ -1,5 +1,4 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
-import { QueryClientProvider } from '@tanstack/react-query'
 import { createQueryClient } from '@/lib/queryClient'
 import { Toaster } from 'react-hot-toast'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -8,6 +7,8 @@ import { BottomNav } from '@/components/shared/BottomNav'
 import { ProtectedRoute } from '@/components/shared'
 import ConsentModal from '@/components/ConsentModal'
 import { SincronizadorSeries, IndicadorPendientes } from '@/components/shared/SeriesPendientes'
+import { ProveedorConsultas } from '@/components/shared/ProveedorConsultas'
+import { IndicadorSinConexion } from '@/components/shared/IndicadorSinConexion'
 import { useConsentStore } from '@/lib/stores/consentStore'
 import { useAuthStore } from '@/lib/stores/authStore'
 
@@ -68,6 +69,9 @@ function AppLayout() {
       {/* BottomNav — no en /auth ni en páginas legales públicas */}
       {!isAuth && !isPublicLegal && <BottomNav />}
 
+      {/* «Sin conexión · datos de hace X» */}
+      {!isAuth && !isPublicLegal && isAuthenticated && <IndicadorSinConexion />}
+
       {/* Series guardadas en el teléfono pendientes de llegar al servidor */}
       <SincronizadorSeries />
       <IndicadorPendientes />
@@ -80,7 +84,7 @@ function AppLayout() {
 
 export default function App() {
   return (
-    <QueryClientProvider client={queryClient}>
+    <ProveedorConsultas client={queryClient}>
       <BrowserRouter>
         <div className="max-w-md mx-auto relative min-h-dvh">
           <AppLayout />
@@ -105,6 +109,6 @@ export default function App() {
           }}
         />
       </BrowserRouter>
-    </QueryClientProvider>
+    </ProveedorConsultas>
   )
 }
