@@ -324,6 +324,40 @@ def get_historial_ejercicio(
     }
 
 
+def log_resumen(log: TrainingLog) -> dict:
+    """Formato de un registro en los historiales (y en «la última vez» por nombre)."""
+    return {
+        "fecha": str(log.fecha),
+        "peso": _parse_peso(log.anotaciones),
+        "repeticiones": int(str(log.repeticiones).split(",")[0]) if log.repeticiones else 0,
+        "rir": log.rir,
+        "series": log.series,
+    }
+
+
+def clave_nombre(nombre: str) -> str:
+    """Cómo se compara un nombre de ejercicio (se compara con func.lower del nombre guardado)."""
+    return nombre.lower().strip()
+
+
+def ids_por_nombre(db: Session, usuario_id: int, claves: 'set[str]') -> 'dict[str, list[int]]':
+    """Para cada clave_nombre: ids de los ejercicios de las rutinas del usuario y del catálogo
+    con ese nombre (sin distinguir mayúsculas). Dos consultas, sean cuantas sean las claves."""
+    resultado: 'dict[str, list[int]]' = {c: [] for c in claves}
+    if not claves:
+        return resultado
+    rutinas_usuario = db.query(Routine.id).filter(Routine.usuario_id == usuario_id).subquery()
+    nombre_rutina = func.lower(RutinaEjercicio.nombre)
+    for id_, nombre in db.query(RutinaEjercicio.id, nombre_rutina).filter(
+        RutinaEjercicio.rutina_id.in_(rutinas_usuario), nombre_rutina.in_(claves)
+    ).all():
+        resultado[nombre].append(id_)
+    nombre_global = func.lower(Exercise.nombre)
+    for id_, nombre in db.query(Exercise.id, nombre_global).filter(nombre_global.in_(claves)).all():
+        resultado[nombre].append(id_)
+    return resultado
+
+
 @router.get("/ejercicio/nombre/{nombre}/historial")
 def get_historial_por_nombre(
     nombre: str,
@@ -331,20 +365,8 @@ def get_historial_por_nombre(
     current_user: User = Depends(get_current_user),
 ):
     from urllib.parse import unquote
-    nombre_decoded = unquote(nombre).lower().strip()
-
-    rutinas_usuario = db.query(Routine.id).filter(Routine.usuario_id == current_user.id).subquery()
-
-    ejercicios_ids = db.query(RutinaEjercicio.id).filter(
-        RutinaEjercicio.rutina_id.in_(rutinas_usuario),
-        func.lower(RutinaEjercicio.nombre) == nombre_decoded
-    ).all()
-    ids = [e[0] for e in ejercicios_ids]
-
-    ejercicios_globales = db.query(Exercise.id).filter(
-        func.lower(Exercise.nombre) == nombre_decoded
-    ).all()
-    ids += [e[0] for e in ejercicios_globales]
+    nombre_decoded = clave_nombre(unquote(nombre))
+    ids = ids_por_nombre(db, current_user.id, {nombre_decoded})[nombre_decoded]
 
     if not ids:
         return {"ejercicio_nombre": nombre, "logs": []}
@@ -361,16 +383,7 @@ def get_historial_por_nombre(
 
     return {
         "ejercicio_nombre": nombre,
-        "logs": [
-            {
-                "fecha": str(log.fecha),
-                "peso": _parse_peso(log.anotaciones),
-                "repeticiones": int(str(log.repeticiones).split(",")[0]) if log.repeticiones else 0,
-                "rir": log.rir,
-                "series": log.series,
-            }
-            for log in logs
-        ]
+        "logs": [log_resumen(log) for log in logs],
     }
 
 @router.get("/historial/semanal")
