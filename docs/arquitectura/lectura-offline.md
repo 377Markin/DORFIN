@@ -5,7 +5,10 @@ ejercicios, «la última vez», historial, perfil y estadísticas tal como se ca
 vez, y entrenar completo. Las series ya van a la cola local (`registro-offline.md`); esta
 entrega trata de **leer**.
 
-**Estado:** aprobado (sección 11) e implementado en la rama `feat/lectura-offline`. La fase 1
+**Estado:** aprobado (sección 11) e implementado en la rama `feat/lectura-offline` (PR #5).
+**Probado en el iPhone el 12-12-2026: dos fallos graves.** Diagnóstico y corrección en la
+**sección 13, aprobada el 12-12-2026** en dos PR: A (fallo 1, rama `fix/cache-sin-red`,
+implementado) y B (fallo 2, endpoint de precarga, después de fusionar el A). La fase 1
 añadió `dorfin-pwa/src/tests/lectura-offline.test.tsx` con 10 pruebas que describían el
 comportamiento de `main` (14ba70f). En la fase 2 se invirtieron (fallan con ese código y pasan
 con el nuevo) y se añadieron las de la sección 10.
@@ -122,6 +125,8 @@ filas).
 ## 3. Qué se guarda y qué no
 
 Se guarda solo lo que está en estado `success` y cuya clave está en esta lista
+(**corregido en 13.1**: ahora es «todo lo que tenga datos», sea cual sea su estado, y cada
+escritura se combina con la copia guardada en lugar de sustituirla)
 (`dehydrateOptions.shouldDehydrateQuery`):
 
 | Clave | Pantalla | ¿Se guarda? |
@@ -346,3 +351,230 @@ No hay cambio de esquema en Neon.
 - [iPhone: The Missing Manual, «Airplane Mode and Wi-Fi Off Mode»](https://www.safaribooksonline.com/library/view/iphone-the-missing/9780596521677/ch06s06.html) (el aviso lo lanza iOS al intentar usar la red).
 - [Apple Developer Forums, «iOS PWA Safari cannot open the page?»](https://developer.apple.com/forums/thread/116554).
 - Código de `@tanstack/query-core` 5.101.0 instalado (`onlineManager.js`, `retryer.js`).
+
+---
+
+## 13. Fallos vistos en el iPhone (12-12-2026) · aprobado, en dos PR
+
+**Invariante que se exige:** una sesión sin red **nunca** borra ni empeora la caché guardada. Solo
+una respuesta correcta del servidor reemplaza un dato guardado. El último dato bueno se conserva
+aunque la última actualización haya fallado.
+
+Pruebas de reproducción (fase 1, sin tocar el código de la app), al final de
+`dorfin-pwa/src/tests/lectura-offline.test.tsx`, bloque «D. Varias aperturas seguidas sin red».
+Hoy fallan las tres; las otras 30 siguen pasando.
+
+### 13.1 Fallo 1: la caché solo sirve para una apertura sin red — **causa confirmada**
+
+Tu hipótesis es correcta. La cadena:
+
+1. Al abrir sin red se restaura la copia y las pantallas pintan lo guardado (por eso la 1.ª
+   apertura va bien).
+2. Las consultas restauradas tienen datos viejos (`staleTime` vencido: 0 en «la última vez»,
+   2–10 min en el resto), así que al montarse intentan actualizarse. En modo avión el interceptor
+   de axios corta la petición y `shouldRetryQuery` no reintenta: la consulta pasa **al instante** a
+   `status: 'error'`, **conservando `data`**. (Con wifi sin salida pasa lo mismo, pero tras los
+   ~39 s de reintentos.)
+3. Ese cambio es un evento `updated` de la caché. `persistQueryClientSubscribe`
+   (`@tanstack/query-persist-client-core`, `persist.js`) reacciona a **cada** evento
+   `added`/`removed`/`updated` guardando la copia **entera**: `dehydrate(queryClient, { shouldDehydrateQuery: debePersistir })`.
+4. `debePersistir` (`src/lib/cacheConsultas.ts`) exige `status === 'success'`: las consultas en
+   error **no entran** y `crearPersister` sustituye la fila `rq-u{id}` por esa copia sin ellas.
+5. 2.ª apertura: la copia está vacía → «Abre DORFIN una vez con internet…».
+
+Confirmación:
+
+- **D1** (cargar con red y cerrar; luego, 3 veces: abrir en modo avión 10 minutos más tarde,
+  Rutinas → Pierna pesada → Sentadilla, completar una serie, esperar 20 intervalos de escritura,
+  cerrar) falla así: `Apertura 2 sin red: no se ven las rutinas guardadas (dice «Abre DORFIN una
+  vez con internet para tener tus rutinas en el teléfono.»)`. Sin adelantar el reloj ya falla en
+  la 1.ª apertura, pero solo por «la última vez» (`staleTime: 0`): rutinas y ejercicios aún no
+  estaban vencidos.
+- Experimento (deshecho): quitando solo la condición `status === 'success'` de `debePersistir`,
+  D1 pasa las tres aperturas. No hay otra causa en ese recorrido.
+- Por qué no lo vieron las pruebas del PR #5: solo reabrían **una** vez, y dentro del `staleTime`
+  o con los reintentos del caso A en curso (la consulta sigue en `success` mientras reintenta).
+
+Otros caminos que hoy también romperían el invariante (no los dispara tu recorrido, pero los
+cierra la corrección):
+
+- **Escribir es sustituir:** la copia se reescribe con lo que hay en memoria. Cualquier consulta
+  que no esté en memoria con datos (un fallo al hidratar, un `removeQueries` futuro) se borra del
+  teléfono en la siguiente escritura.
+- **`persistQueryClientRestore` borra la copia** (`removeClient`) si falla la lectura de
+  IndexedDB o `hydrate`. Un fallo pasajero de Safari al leer borraría todo.
+
+**Corrección propuesta:**
+
+1. `debePersistir`: se guarda toda consulta de la lista **que tenga datos** (`data !== undefined`),
+   esté en `success`, en `error` o actualizándose. Se mantiene el límite de 30 días, medido con
+   `dataUpdatedAt`, que solo cambia con una respuesta correcta del servidor: «datos de hace X»
+   sigue diciendo la verdad.
+2. `limpiar`: además de quitar el error, guarda la consulta como `status: 'success'` si tiene datos
+   (al reabrir es «dato viejo», no «error»; ya se vuelve a pedir porque está vencida).
+3. **Escribir fusionando, nunca sustituyendo** (`crearPersister`): en una transacción de Dexie se
+   lee la copia guardada y, por cada consulta (`queryHash`), se queda la de `dataUpdatedAt` más
+   reciente entre la guardada y la de memoria. Lo que no está en memoria se conserva. Si la lectura
+   falla, **no se escribe**. Así, lo único que reemplaza un dato es otro más nuevo, y eso solo lo
+   produce una respuesta del servidor (incluido un 404 de «sin registro», que es una respuesta
+   correcta).
+4. **Restaurar sin borrar:** `ProveedorConsultas` deja de usar `persistQueryClientRestore` y
+   restaura por su cuenta: si falla la lectura o `hydrate`, se sigue solo en memoria **y esa sesión
+   no escribe** (la copia queda como estaba para la siguiente apertura). Solo se descarta la copia
+   por las reglas ya aprobadas: otra `VERSION_CACHE`, más de 30 días, cerrar sesión, borrar la
+   cuenta o entrar otro usuario.
+
+Efecto secundario aceptado: una consulta que ya no se usa (p. ej. `['routine', 5]` de una rutina
+borrada) se queda en la copia hasta cumplir 30 días. No se ve en ninguna pantalla (la lista de
+rutinas, más nueva, ya no la incluye) y ocupa unos cientos de bytes.
+
+Pruebas que se añaden en la fase 2 (fallan con el código de hoy):
+
+- D1 (la de arriba) en modo avión, y una variante con wifi sin salida (`navigator` «online»,
+  «Network Error»), adelantando el reloj y sin esperar los 39 s reales.
+- `debePersistir` acepta una consulta en `error` con datos.
+- Fusión: una copia con X y una memoria sin X conserva X; una memoria con un X más viejo no lo
+  pisa; una respuesta nueva sí lo reemplaza.
+- Un fallo al leer la copia o al hidratar no la borra y esa sesión no la sobrescribe.
+
+### 13.2 Fallo 2: «la última vez» solo existe para los ejercicios abiertos con red — confirmado
+
+La pantalla del ejercicio lee dos consultas: `['ultimo-log', id]` (`GET /training-logs/ultimo/{id}`)
+y `['ultimo-log-nombre', nombre]` (`GET /training-logs/ejercicio/nombre/{nombre}/historial`, y se
+queda con el último elemento; tiene prioridad porque comparte el historial entre días). El peso
+sugerido y las series de aproximación salen del mismo dato. Ambas se piden **solo al abrir ese
+ejercicio**, así que lo no visitado nunca está en el teléfono. Lo mismo pasa con el detalle de cada
+rutina (`['routine', id]` y `['rutina-ejercicios', id]`): sin abrirla con red, sin red ni siquiera
+se llega al ejercicio.
+
+- **D2** (con red solo la lista de rutinas; sin red, abrir Sentadilla con el `state` que pasa el
+  detalle) falla: muestra «Sin conexión · no hay datos guardados de este ejercicio».
+- **D3** (lo mismo, pero navegando Rutinas → Pierna pesada) falla antes: el detalle sale sin
+  ejercicios.
+
+**Opciones:**
+
+| | Precargar en el cliente | Endpoint nuevo · **recomendado** |
+|---|---|---|
+| Peticiones al abrir con red | 1 por rutina (ejercicios) + 2 por ejercicio. Con 5 rutinas de 6 ejercicios: **65** | **1** |
+| Con Render dormido (~40–60 s) | 65 peticiones esperando al arranque, cada una con sus reintentos | 1 petición, la misma espera que ya hay |
+| Datos | El historial **completo** de cada ejercicio por nombre solo para quedarse con el último (~80 B por serie, crece sin límite) | Solo el último registro de cada ejercicio: pocos KB |
+| Límite de peticiones (200/min) | Un tercio del minuto en cada apertura | Despreciable |
+| Cambios | Solo frontend | Backend + frontend; sin cambio de esquema |
+
+**Recomendación: endpoint nuevo `GET /rutinas/precarga`**, que devuelve en una sola respuesta todo
+lo que necesitan sin red el detalle de cada rutina y la pantalla de cada ejercicio, con **las mismas
+formas que los endpoints actuales**, para que el cliente lo coloque en las claves que ya leen las
+pantallas (sin tocarlas):
+
+```json
+{
+  "rutinas": [
+    {
+      "rutina":     { "...": "igual que GET /rutinas/1" },
+      "ejercicios": [ { "...": "igual que GET /rutinas/1/ejercicios/" } ]
+    }
+  ],
+  "ultimo_por_ejercicio": { "3": { "...": "igual que GET /training-logs/ultimo/3, o null si da 404" } },
+  "ultimo_por_nombre": { "Sentadilla": { "fecha": "2026-12-10", "peso": 102.5, "repeticiones": 5, "rir": 2, "series": 1 } }
+}
+```
+
+Backend (`app/controllers/routines.py`):
+
+- Requiere sesión (`get_current_user`); solo rutinas y registros del usuario. Se declara **antes**
+  de `/{routine_id}` (si no, FastAPI intenta convertir «precarga» en entero y responde 422).
+- `ultimo_por_ejercicio`: una entrada por cada ejercicio de cada rutina, `null` si no tiene
+  registros (equivale al 404 de hoy).
+- `ultimo_por_nombre`: clave = el nombre tal como está guardado (es la clave que usa la app);
+  valor = el último elemento que daría hoy `/training-logs/ejercicio/nombre/{nombre}/historial`
+  (mismo criterio: ejercicios de las rutinas del usuario y del catálogo con ese nombre, sin
+  distinguir mayúsculas, orden por `fecha` e `id`), o `null`. Para que no diverjan, la búsqueda de
+  ids por nombre y el formato del registro se sacan a funciones comunes que usan los dos endpoints.
+- Cuatro consultas fijas, no una por ejercicio: rutinas, sus ejercicios, ejercicios del catálogo
+  con esos nombres, y el último registro de cada `ejercicio_id` (`row_number()` por
+  `ejercicio_id` ordenado por `fecha desc, id desc`; vale en PostgreSQL y en SQLite ≥ 3.25).
+- **Sin cambio de esquema en Neon.**
+- Pruebas (pytest, usuario ficticio): cada valor coincide con lo que dan `GET /rutinas/{id}`,
+  `GET /rutinas/{id}/ejercicios/`, `GET /training-logs/ultimo/{id}` y el último del historial por
+  nombre; `null` sin registros; no aparece nada de otro usuario; 401 sin sesión.
+
+Frontend:
+
+- `routinesApi.precarga()` y un componente `PrecargaSinConexion` junto a `IndicadorSinConexion` en
+  las pantallas protegidas: `useQuery(['precarga'])` cuando termina de restaurarse la caché y hay
+  red, `staleTime` 5 min, con los reintentos de siempre (Render dormido).
+- Con cada respuesta, coloca cada pieza en su clave (`['routine', '1']`, `['rutina-ejercicios', '1']`
+  —el id de la ruta es texto—, `['ultimo-log', 3]`, `['ultimo-log-nombre', 'Sentadilla']`) con
+  `setQueryData(..., { updatedAt })` **solo si** esa clave no tiene datos o los tiene más viejos que
+  la precarga: nunca pisa una respuesta individual más reciente. Son respuestas correctas del
+  servidor, así que cumplen el invariante.
+- `['precarga']` no se guarda en el teléfono (sus piezas sí, ya están en `CLAVES_PERSISTIDAS`): no
+  se duplica el tamaño.
+- Se vuelve a pedir al sincronizar la cola y al crear o borrar rutinas o ejercicios (se añade a las
+  invalidaciones existentes).
+- Si el backend aún no tiene el endpoint (404), no hace nada: la app funciona como hoy. Orden de
+  publicación: primero el backend en Render, después el frontend.
+- No cambia la forma de ninguna respuesta guardada: **no hace falta subir `VERSION_CACHE`**; sí se
+  actualiza `HUELLA_API` (cambia `src/lib/api/index.ts`).
+
+Fuera de alcance (anotado): el historial completo de cada ejercicio (Perfil → récords) sigue
+guardándose solo si se abrió con red, como dice la sección 3.
+
+### 13.3 Decisiones (12-12-2026) y lo implementado en el PR A
+
+Aprobada la sección 13, separada en dos PR para que el arreglo urgente no espere al endpoint:
+
+- **PR A (solo frontend), fallo 1** — rama `fix/cache-sin-red`:
+  1. `test(pwa)`: bloques D (D1 en modo avión y D1-A con wifi sin salida y los reintentos ya
+     agotados; tres aperturas seguidas sin red, 10 min entre cada una, navegando y completando
+     series) y E (copia combinada). Con el código anterior fallan 7: D1, D1-A, E1, E2, E3, E5 y
+     el caso «error con datos» de `debePersistir`. E4 (30 días y lista también para lo guardado)
+     y E6 (copia corrupta) son de protección y ya pasaban.
+  2. `fix(pwa)`: `debePersistir` acepta toda consulta de la lista con datos; `limpiar` la guarda
+     como `success`.
+  3. `fix(pwa)`: `guardarCombinando` lee, combina (`combinarCopias`: por `queryHash`, gana el
+     `dataUpdatedAt` más reciente; a igualdad, memoria) y escribe en **una transacción `rw` de
+     Dexie**; además, las escrituras de un mismo persister van en fila. Si la lectura falla no se
+     escribe. Lo combinado pasa otra vez por `debePersistir` (lista y 30 días), así que una clave
+     que ya no existe en el servidor caduca a los 30 días. `restaurarCache` sustituye a
+     `persistQueryClientRestore`: «no pude leer» (`no-leida`) no borra nada; «leí algo inválido»
+     (corrupta, otra `VERSION_CACHE`, más de 30 días o `hydrate` falla) se descarta como antes.
+     Cerrar sesión sigue borrando toda la copia del usuario (y la comprobación de sesión se hace
+     dentro de la transacción, así que una escritura pendiente no la recrea).
+  4. `docs`: esta sección.
+- **PR B (después de fusionar el A), fallo 2**: `GET /rutinas/precarga` como en 13.2. Pruebas de
+  backend: un usuario nunca recibe rutinas ni registros de otro; una rutina sin ejercicios y un
+  ejercicio sin registros se devuelven bien. En el cliente se pide al abrir con red, después de
+  sincronizar la cola y después de crear o editar rutinas o ejercicios; rellena las claves sin
+  pisar datos más recientes, y «la última vez» de la cola sigue teniendo prioridad. Con 404 del
+  endpoint (frontend publicado antes que Render) todo funciona como hoy (prueba). D2 y D3, que
+  reproducen el fallo 2, entran en ese PR (fallarían en el A).
+
+No hay cambio de esquema en Neon. No hace falta subir `VERSION_CACHE`: la forma de lo guardado
+no cambia (una copia del PR #5 se lee igual).
+
+### 13.4 Cómo comprobar el PR A en el iPhone
+
+El PR A no precarga nada: sin red solo estará lo que hayas abierto **con red** (eso lo arregla el
+PR B).
+
+1. Con red, abre DORFIN y recorre **Rutinas → cada rutina → cada ejercicio** que vayas a usar
+   (espera a ver «La última vez»), Inicio y Perfil. Si Render dormía, la primera carga tarda
+   hasta ~1 min.
+2. Cierra la app desde el selector de apps. Activa el modo avión (wifi apagado).
+3. **Apertura 1:** abre DORFIN. Debes ver tus rutinas con «Sin conexión · datos de hace…». Entra
+   en una rutina y un ejercicio: «La última vez» y el peso sugerido. Completa una serie. Espera
+   1 minuto con la app abierta. Cierra la app desde el selector.
+4. **Apertura 2:** igual que la 1 (otra rutina u otro ejercicio). Aquí fallaba el PR #5 con «Abre
+   DORFIN una vez con internet…».
+5. **Apertura 3** (mejor tras unos minutos): igual. Todo debe seguir ahí, y la hora de «datos de
+   hace…» debe corresponder al paso 1, no a las aperturas sin red (ninguna ha traído datos
+   nuevos).
+6. Quita el modo avión con la app abierta: las 3 series se envían una vez, el indicador
+   desaparece y «La última vez» pasa a ser la serie de hoy.
+7. Opcional: repite 2–5 con wifi encendido pero sin internet (p. ej. el wifi del gimnasio
+   sin salida); tras ~40 s sin respuesta los datos deben seguir viéndose y conservarse.
+
+Si en algún paso ves «Abre DORFIN una vez con internet…» o desaparece «La última vez» de un
+ejercicio que abriste en el paso 1, anota en qué apertura y qué pantalla.

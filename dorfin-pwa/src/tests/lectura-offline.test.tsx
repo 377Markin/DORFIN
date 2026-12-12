@@ -17,6 +17,7 @@ import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import { AxiosError, type InternalAxiosRequestConfig, type AxiosResponse } from 'axios'
+import type { PersistedClient } from '@tanstack/react-query-persist-client'
 import { onlineManager, type Query, type QueryClient } from '@tanstack/react-query'
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -31,7 +32,7 @@ import { db } from '@/lib/db'
 import { sincronizador, useColaStore, iniciarSincronizador, refrescarCola, type SeriePendiente } from '@/lib/sync'
 import { iniciarEstadoDeRed, useRedStore } from '@/lib/red'
 import {
-  HUELLA_API, MAX_EDAD_CACHE_MS, VERSION_CACHE, claveCache, debePersistir, persistencia,
+  HUELLA_API, MAX_EDAD_CACHE_MS, VERSION_CACHE, claveCache, crearPersister, debePersistir, persistencia,
 } from '@/lib/cacheConsultas'
 import { cerrarSesionLocal } from '@/lib/hooks'
 import { ProveedorConsultas } from '@/components/shared/ProveedorConsultas'
@@ -96,8 +97,10 @@ function modoAvion() {
 // ── La app ────────────────────────────────────────────────────
 type Entrada = string | { pathname: string; state: unknown }
 
-function abrirApp(entrada: Entrada, { conSincronizador = false } = {}): QueryClient {
+function abrirApp(entrada: Entrada, { conSincronizador = false, sinReintentos = false } = {}): QueryClient {
   const qc = createQueryClient()
+  // sinReintentos: como si ya se hubieran agotado los ~39 s de reintentos (wifi sin salida).
+  if (sinReintentos) qc.setDefaultOptions({ queries: { ...qc.getDefaultOptions().queries, retry: false } })
   render(
     <ProveedorConsultas client={qc}>
       <MemoryRouter initialEntries={[entrada]}>
@@ -464,12 +467,15 @@ describe('Caché por usuario, cierre de sesión y versión', () => {
     expect(await cacheGuardada()).not.toContain('Pierna pesada')
   })
 
-  it('solo se guardan consultas de la lista y con éxito', () => {
+  it('solo se guardan consultas de la lista y con datos (aunque la última actualización fallara)', () => {
     const q = (key: string, status: string, dataUpdatedAt = Date.now()) =>
       ({ queryKey: [key], state: { status, data: status === 'success' ? [] : undefined, dataUpdatedAt } }) as unknown as Query
     expect(debePersistir(q('routines', 'success'))).toBe(true)
     expect(debePersistir(q('mesociclo-activo', 'success'))).toBe(true)
-    expect(debePersistir(q('routines', 'error'))).toBe(false)
+    expect(debePersistir(q('routines', 'error'))).toBe(false) // error sin datos: no hay nada que guardar
+    // Error con datos (falló la actualización): el último dato bueno se guarda.
+    const conDatos = { queryKey: ['routines'], state: { status: 'error', data: [], dataUpdatedAt: Date.now() } } as unknown as Query
+    expect(debePersistir(conDatos)).toBe(true)
     expect(debePersistir(q('exercises', 'success'))).toBe(false)
     expect(debePersistir(q('routines-all', 'success'))).toBe(false)
     expect(debePersistir(q('routines', 'success', Date.now() - MAX_EDAD_CACHE_MS - 1))).toBe(false)
@@ -548,5 +554,168 @@ describe('Coherencia con la cola de series', () => {
     expect(await screen.findByText('105KG / 6 REPS / RIR 1')).toBeInTheDocument()
     expect(screen.getByText('En el teléfono · sin sincronizar')).toBeInTheDocument()
     await waitFor(() => expect(useWorkoutStore.getState().activeExercise?.sets[0]).toMatchObject({ peso: 105, repeticiones: 6 }))
+  })
+})
+
+// ─────────────────────────────────────────────────────────────
+// Fallos vistos en el iPhone con el PR #5 (docs/arquitectura/lectura-offline.md, sección 13).
+// Invariante: una sesión sin red nunca borra ni empeora la caché guardada.
+describe('D. Varias aperturas seguidas sin red', () => {
+  const MENSAJE_VACIO = 'Abre DORFIN una vez con internet para tener tus rutinas en el teléfono.'
+
+  /** Lo que se usó con red tiene que seguir en la copia del teléfono. */
+  async function cacheIntacta() {
+    const c = await cacheGuardada()
+    expect(c, 'la copia del teléfono perdió la lista de rutinas').toContain('Pierna pesada')
+    expect(c, 'la copia perdió los ejercicios de la rutina').toContain('"rir_objetivo"')
+    expect(c, 'la copia perdió «la última vez» por nombre').toContain('"peso":102.5')
+    expect(c, 'la copia perdió «la última vez» por id').toContain('"anotaciones":"102.5"')
+  }
+
+  it('D1. Fallo 1: la caché sobrevive a la 2.ª y 3.ª apertura en modo avión tras usar la app', async () => {
+    await entrenarConRedYCerrar()
+    await cacheIntacta()
+    // Solo se falsea el reloj (no los temporizadores): entre aperturas pasan 10 minutos, más que
+    // el staleTime de cualquier consulta, como al volver al gimnasio otro día.
+    vi.useFakeTimers({ toFake: ['Date'] })
+
+    for (const apertura of [1, 2, 3]) {
+      vi.setSystemTime(Date.now() + 10 * 60_000)
+      servidorSinRed()
+      modoAvion()
+      const qc = abrirApp('/rutinas', { conSincronizador: true })
+
+      // Al abrir: se ve lo guardado (hoy, en la 2.ª apertura: «Abre DORFIN una vez con internet…»).
+      await waitFor(() => {
+        if (screen.queryByText('Pierna pesada')) return
+        throw new Error(
+          `Apertura ${apertura} sin red: no se ven las rutinas guardadas` +
+            (screen.queryByText(MENSAJE_VACIO) ? ` (dice «${MENSAJE_VACIO}»)` : ''),
+        )
+      })
+      await cacheIntacta()
+
+      // Navega como con el dedo.
+      fireEvent.click(screen.getByText('Pierna pesada'))
+      fireEvent.click(await screen.findByText('Sentadilla'))
+      expect(await screen.findByText('102.5KG / 5 REPS / RIR 2')).toBeInTheDocument()
+
+      // Completa una serie (va a la cola) y deja pasar varios intervalos de escritura de la caché.
+      fireEvent.click(await screen.findByText('Saltar aproximación'))
+      await waitFor(() => expect(useWorkoutStore.getState().activeExercise).not.toBeNull())
+      fireEvent.click(await screen.findByText('Completar serie'))
+      await waitFor(async () => expect(await db.series_pendientes.count()).toBe(apertura))
+      await new Promise((r) => setTimeout(r, persistencia.esperaMs * 20))
+
+      expect(peticiones).toEqual([]) // nada salió a la red
+      cerrarApp(qc)
+    }
+    await cacheIntacta()
+  })
+
+
+  it('D1-A. Igual con wifi sin salida (navigator «online», «Network Error»), tras agotar los reintentos', async () => {
+    await entrenarConRedYCerrar()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    for (const apertura of [1, 2, 3]) {
+      vi.setSystemTime(Date.now() + 10 * 60_000)
+      servidorSinRed()
+      const qc = abrirApp('/rutinas', { sinReintentos: true })
+      await waitFor(() => {
+        if (screen.queryByText('Pierna pesada')) return
+        throw new Error(`Apertura ${apertura} con wifi sin salida: no se ven las rutinas guardadas`)
+      })
+      fireEvent.click(screen.getByText('Pierna pesada'))
+      fireEvent.click(await screen.findByText('Sentadilla'))
+      expect(await screen.findByText('102.5KG / 5 REPS / RIR 2')).toBeInTheDocument()
+      await waitFor(() => expect(peticiones.some((p) => p.includes('/ultimo/3'))).toBe(true))
+      await new Promise((r) => setTimeout(r, persistencia.esperaMs * 20))
+      await cacheIntacta()
+      cerrarApp(qc)
+    }
+  })
+
+})
+
+// ─────────────────────────────────────────────────────────────
+describe('E. La copia del teléfono solo mejora (sección 13.1)', () => {
+  const hace = (min: number) => Date.now() - min * 60_000
+  const consulta = (clave: unknown[], data: unknown, dataUpdatedAt: number) => ({
+    queryKey: clave,
+    queryHash: JSON.stringify(clave),
+    state: {
+      data, dataUpdatedAt, status: 'success', fetchStatus: 'idle', error: null, errorUpdatedAt: 0,
+      fetchFailureCount: 0, fetchFailureReason: null, dataUpdateCount: 1, errorUpdateCount: 0, isInvalidated: false, fetchMeta: null,
+    },
+  })
+  const cliente = (...queries: ReturnType<typeof consulta>[]): PersistedClient =>
+    ({ buster: String(VERSION_CACHE), timestamp: Date.now(), clientState: { queries, mutations: [] } }) as unknown as PersistedClient
+  async function guardar(c: PersistedClient) {
+    await db.cache_consultas.put({ clave: claveCache(7), usuario_id: 7, cliente: c })
+  }
+  async function guardado(clave: unknown[]) {
+    const fila = await db.cache_consultas.get(claveCache(7))
+    return fila?.cliente.clientState.queries.find((q) => q.queryHash === JSON.stringify(clave))?.state.data
+  }
+  const escrituras = () => new Promise((r) => setTimeout(r, persistencia.esperaMs * 10))
+
+  it('E1. Lo guardado que no está en memoria se conserva', async () => {
+    await guardar(cliente(consulta(['routines'], ['guardada'], hace(60)), consulta(['streak'], { racha: 5 }, hace(60))))
+    crearPersister(7).persistClient(cliente(consulta(['routines'], ['nueva'], hace(1))))
+    await escrituras()
+    expect(await guardado(['routines'])).toEqual(['nueva'])
+    expect(await guardado(['streak'])).toEqual({ racha: 5 })
+  })
+
+  it('E2. Un dato en memoria más viejo que el guardado no lo pisa; uno más nuevo sí', async () => {
+    await guardar(cliente(consulta(['streak'], { racha: 5 }, hace(10)), consulta(['stats'], { total: 1 }, hace(10))))
+    crearPersister(7).persistClient(cliente(consulta(['streak'], { racha: 2 }, hace(60)), consulta(['stats'], { total: 9 }, hace(1))))
+    await escrituras()
+    expect(await guardado(['streak'])).toEqual({ racha: 5 })
+    expect(await guardado(['stats'])).toEqual({ total: 9 })
+  })
+
+  it('E3. Dos escrituras solapadas (dos pestañas, o el proveedor que se vuelve a montar) no pierden nada', async () => {
+    const a = crearPersister(7)
+    const b = crearPersister(7)
+    a.persistClient(cliente(consulta(['routines'], ['de A'], hace(1))))
+    b.persistClient(cliente(consulta(['streak'], { racha: 5 }, hace(1))))
+    await escrituras()
+    expect(await guardado(['routines'])).toEqual(['de A'])
+    expect(await guardado(['streak'])).toEqual({ racha: 5 })
+  })
+
+  it('E4. Se descarta lo de más de 30 días y lo que no está en la lista, aunque esté guardado', async () => {
+    await guardar(cliente(consulta(['routines'], ['vieja'], Date.now() - MAX_EDAD_CACHE_MS - 1000), consulta(['exercises', 'wger'], [], hace(1))))
+    crearPersister(7).persistClient(cliente(consulta(['streak'], { racha: 5 }, hace(1))))
+    await escrituras()
+    expect(await guardado(['routines'])).toBeUndefined()
+    expect(await guardado(['exercises', 'wger'])).toBeUndefined()
+    expect(await guardado(['streak'])).toEqual({ racha: 5 })
+  })
+
+  it('E5. Si no se puede leer IndexedDB al abrir, no se borra nada y la siguiente apertura lo ve', async () => {
+    await entrenarConRedYCerrar()
+    const lectura = vi.spyOn(db.cache_consultas, 'get').mockRejectedValueOnce(new Error('UnknownError: Safari'))
+    servidorSinRed()
+    modoAvion()
+    let qc = abrirApp('/rutinas')
+    await waitFor(() => expect(lectura).toHaveBeenCalled())
+    await new Promise((r) => setTimeout(r, persistencia.esperaMs * 20))
+    expect(await cacheGuardada()).toContain('Pierna pesada')
+    cerrarApp(qc)
+
+    modoAvion()
+    qc = abrirApp('/rutinas')
+    expect(await screen.findByText('Pierna pesada')).toBeInTheDocument()
+    cerrarApp(qc)
+  })
+
+  it('E6. Una copia corrupta se descarta y la app sigue funcionando', async () => {
+    await db.cache_consultas.put({ clave: claveCache(7), usuario_id: 7, cliente: { buster: String(VERSION_CACHE), timestamp: Date.now(), clientState: 'basura' } as unknown as PersistedClient })
+    servidorConRed()
+    abrirApp('/rutinas')
+    expect(await screen.findByText('Pierna pesada')).toBeInTheDocument()
+    await waitFor(async () => expect(await cacheGuardada()).toContain('Pierna pesada'))
   })
 })

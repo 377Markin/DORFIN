@@ -4,15 +4,16 @@
  * Se usa en lugar de PersistQueryClientProvider para controlar el orden al cambiar de usuario:
  * 1. se deja de guardar la caché del usuario anterior;
  * 2. se vacía la memoria (lo del anterior nunca se ve ni se guarda con la clave del nuevo);
- * 3. se restaura la del nuevo y se empieza a guardar.
+ * 3. se restaura la del nuevo (restaurarCache: un fallo al leer no borra nada) y se empieza
+ *    a guardar, combinando con la copia guardada (nunca se sustituye).
  * Mientras se restaura, las consultas esperan (IsRestoringProvider): la pantalla del ejercicio
  * no se inicializa con «sin datos» antes de que llegue la caché.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { IsRestoringProvider, QueryClientProvider, type QueryClient } from '@tanstack/react-query'
-import { persistQueryClientRestore, persistQueryClientSubscribe } from '@tanstack/react-query-persist-client'
+import { persistQueryClientSubscribe } from '@tanstack/react-query-persist-client'
 import { useAuthStore } from '@/lib/stores/authStore'
-import { borrarCachesDeOtros, opcionesPersistencia } from '@/lib/cacheConsultas'
+import { borrarCachesDeOtros, opcionesPersistencia, restaurarCache } from '@/lib/cacheConsultas'
 
 export function ProveedorConsultas({ client, children }: { client: QueryClient; children: ReactNode }) {
   const usuarioId = useAuthStore((s) => (s.isAuthenticated ? s.user?.id : undefined))
@@ -34,14 +35,14 @@ export function ProveedorConsultas({ client, children }: { client: QueryClient; 
     let cancelado = false
     let dejarDeGuardar = () => {}
     const opciones = opcionesPersistencia(client, usuarioId)
-    persistQueryClientRestore(opciones)
-      .catch(() => undefined) // IndexedDB falla: se sigue como antes, solo en memoria
-      .finally(() => {
-        if (cancelado) return
-        dejarDeGuardar = persistQueryClientSubscribe(opciones)
-        setListoPara(usuarioId)
-        void borrarCachesDeOtros(usuarioId)
-      })
+    // Restauración propia (no persistQueryClientRestore, que borra la copia si falla la lectura):
+    // si IndexedDB no se puede leer, se sigue en memoria y la copia se conserva.
+    void restaurarCache(client, usuarioId).then(() => {
+      if (cancelado) return
+      dejarDeGuardar = persistQueryClientSubscribe(opciones)
+      setListoPara(usuarioId)
+      void borrarCachesDeOtros(usuarioId)
+    })
     return () => {
       cancelado = true
       dejarDeGuardar()

@@ -1,13 +1,16 @@
 /**
  * Copia de las consultas al servidor en el teléfono (docs/arquitectura/lectura-offline.md).
  *
- * Se guarda en IndexedDB (tabla cache_consultas), una fila por usuario, solo lo que está en
- * la lista CLAVES_PERSISTIDAS y en estado success. Dura 30 días. Al cerrar sesión se borra
+ * Se guarda en IndexedDB (tabla cache_consultas), una fila por usuario, lo que está en la
+ * lista CLAVES_PERSISTIDAS y tiene datos. Dura 30 días.
+ *
+ * Invariante (sección 13): una sesión sin red nunca borra ni empeora la copia guardada. Solo
+ * una respuesta correcta del servidor (dataUpdatedAt más nuevo) reemplaza un dato guardado. Al cerrar sesión se borra
  * la del usuario; la cola de series (otra tabla) no se toca.
  */
-import type { Query, QueryClient } from '@tanstack/react-query'
+import { hydrate, type Query, type QueryClient } from '@tanstack/react-query'
 import type { PersistedClient, Persister, PersistQueryClientOptions } from '@tanstack/react-query-persist-client'
-import { db } from '@/lib/db'
+import { db, type CacheConsultas } from '@/lib/db'
 import { useAuthStore } from '@/lib/stores/authStore'
 
 /**
@@ -44,9 +47,13 @@ export const persistencia = { esperaMs: 1000 }
 
 export const claveCache = (usuarioId: number) => `rq-u${usuarioId}`
 
-export function debePersistir(q: Query): boolean {
+/**
+ * Toda consulta de la lista con datos, sea cual sea su estado: si la última actualización
+ * falló (status 'error', p. ej. sin red), sus datos siguen siendo el último dato bueno.
+ * dataUpdatedAt solo cambia con una respuesta correcta del servidor.
+ */
+export function debePersistir(q: Pick<Query, 'queryKey' | 'state'>): boolean {
   return (
-    q.state.status === 'success' &&
     q.state.data !== undefined &&
     CLAVES_PERSISTIDAS.has(String(q.queryKey[0])) &&
     Date.now() - q.state.dataUpdatedAt < MAX_EDAD_CACHE_MS
@@ -58,7 +65,11 @@ const usuarioConSesion = () => {
   return isAuthenticated && user ? user.id : undefined
 }
 
-/** Quita errores (AxiosError no se puede guardar en IndexedDB) y estados de petición en curso. */
+/**
+ * Quita errores (AxiosError no se puede guardar en IndexedDB) y estados de petición en curso.
+ * Una consulta con datos se guarda como 'success': al reabrir es un dato viejo, no un error
+ * (se vuelve a pedir porque está vencida).
+ */
 function limpiar(c: PersistedClient): PersistedClient {
   return {
     ...c,
@@ -66,9 +77,62 @@ function limpiar(c: PersistedClient): PersistedClient {
       mutations: [],
       queries: c.clientState.queries.map((q) => ({
         ...q,
-        state: { ...q.state, error: null, fetchFailureReason: null, fetchFailureCount: 0, fetchStatus: 'idle' },
+        state: {
+          ...q.state,
+          ...(q.state.data !== undefined && { status: 'success' as const }),
+          error: null, fetchFailureReason: null, fetchFailureCount: 0, fetchStatus: 'idle' as const,
+        },
       })),
     },
+  }
+}
+
+type ConsultaGuardada = PersistedClient['clientState']['queries'][number]
+
+/** ¿Es una copia con la forma esperada? (otra cosa = corrupta). */
+function esCopiaValida(c: unknown): c is PersistedClient {
+  const x = c as PersistedClient | undefined
+  return !!x && typeof x.timestamp === 'number' && !!x.clientState && Array.isArray(x.clientState.queries) &&
+    x.clientState.queries.every((q) => !!q && typeof q.queryHash === 'string' && !!q.state)
+}
+
+/** Copia que se puede usar: válida, de esta VERSION_CACHE y de menos de 30 días. */
+function esCopiaVigente(c: unknown): c is PersistedClient {
+  return esCopiaValida(c) && c.buster === String(VERSION_CACHE) && Date.now() - c.timestamp <= MAX_EDAD_CACHE_MS
+}
+
+/**
+ * Une la copia guardada con la de memoria: por cada consulta se queda la de dataUpdatedAt más
+ * reciente (a igualdad, la de memoria). Lo guardado que no está en memoria se conserva. Al final
+ * se aplican las reglas de siempre (lista y 30 días), también a lo guardado.
+ */
+export function combinarCopias(guardada: PersistedClient | undefined, nueva: PersistedClient): PersistedClient {
+  const porHash = new Map<string, ConsultaGuardada>()
+  if (esCopiaVigente(guardada)) for (const q of guardada.clientState.queries) porHash.set(q.queryHash, q)
+  for (const q of nueva.clientState.queries) {
+    const previa = porHash.get(q.queryHash)
+    if (!previa || q.state.dataUpdatedAt >= previa.state.dataUpdatedAt) porHash.set(q.queryHash, q)
+  }
+  const queries = [...porHash.values()].filter((q) => debePersistir(q as unknown as Query))
+  return { ...nueva, clientState: { ...nueva.clientState, queries } }
+}
+
+/**
+ * Lee, combina y escribe en una sola transacción de Dexie: dos escrituras (dos pestañas, el
+ * proveedor que se vuelve a montar) nunca se pisan. Si la lectura falla, no se escribe.
+ * Nunca lanza.
+ */
+export async function guardarCombinando(usuarioId: number, cliente: PersistedClient): Promise<void> {
+  const clave = claveCache(usuarioId)
+  try {
+    await db.transaction('rw', db.cache_consultas, async () => {
+      // Dentro de la transacción: si la sesión se cerró (y su borrado va antes), no se recrea.
+      if (usuarioConSesion() !== usuarioId) return
+      const guardada = (await db.cache_consultas.get(clave))?.cliente
+      await db.cache_consultas.put({ clave, usuario_id: usuarioId, cliente: limpiar(combinarCopias(guardada, cliente)) })
+    })
+  } catch (e) {
+    console.warn('DORFIN: no se pudo guardar la caché de consultas', e)
   }
 }
 
@@ -76,18 +140,16 @@ export function crearPersister(usuarioId: number): Persister {
   const clave = claveCache(usuarioId)
   let pendiente: PersistedClient | null = null
   let temporizador: ReturnType<typeof setTimeout> | null = null
+  // Las escrituras de este persister van en fila (además, la transacción las aísla de otras).
+  let cola: Promise<void> = Promise.resolve()
 
-  const escribir = async () => {
+  const escribir = () => {
     temporizador = null
     const cliente = pendiente
     pendiente = null
     // Si la sesión se cerró entretanto, no se vuelve a escribir lo que se acaba de borrar.
     if (!cliente || usuarioConSesion() !== usuarioId) return
-    try {
-      await db.cache_consultas.put({ clave, usuario_id: usuarioId, cliente: limpiar(cliente) })
-    } catch (e) {
-      console.warn('DORFIN: no se pudo guardar la caché de consultas', e)
-    }
+    cola = cola.then(() => guardarCombinando(usuarioId, cliente))
   }
 
   return {
@@ -103,6 +165,40 @@ export function crearPersister(usuarioId: number): Persister {
       await db.cache_consultas.delete(clave)
     },
   }
+}
+
+export type ResultadoRestauracion = 'restaurada' | 'vacia' | 'descartada' | 'no-leida'
+
+/**
+ * Restaura la copia del usuario en memoria. Distingue:
+ * - 'no-leida':   IndexedDB falló al leer. NO se borra nada: la copia sigue para la próxima
+ *                 apertura y las escrituras de esta sesión se combinan con ella.
+ * - 'descartada': se leyó algo inválido (corrupto, otra VERSION_CACHE, más de 30 días o
+ *                 hydrate falla): se borra, como hasta ahora.
+ * Nunca lanza.
+ */
+export async function restaurarCache(queryClient: QueryClient, usuarioId: number): Promise<ResultadoRestauracion> {
+  const clave = claveCache(usuarioId)
+  let fila: CacheConsultas | undefined
+  try {
+    fila = await db.cache_consultas.get(clave)
+  } catch (e) {
+    console.warn('DORFIN: no se pudo leer la caché de consultas; se conserva', e)
+    return 'no-leida'
+  }
+  if (!fila) return 'vacia'
+  const descartar = async (): Promise<ResultadoRestauracion> => {
+    await borrarCacheUsuario(usuarioId)
+    return 'descartada'
+  }
+  if (!esCopiaVigente(fila.cliente)) return descartar()
+  try {
+    hydrate(queryClient, fila.cliente.clientState)
+  } catch (e) {
+    console.warn('DORFIN: caché de consultas corrupta; se descarta', e)
+    return descartar()
+  }
+  return 'restaurada'
 }
 
 export function opcionesPersistencia(
