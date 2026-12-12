@@ -77,7 +77,7 @@ def test_coincide_con_los_endpoints_de_siempre(client, usuario):
     sentadilla = _ejercicio(client, usuario, pierna, "Sentadilla", [2, 2, 1, 1])
     prensa = _ejercicio(client, usuario, pierna, "Prensa")
     # El mismo ejercicio en otro día: «la última vez» por nombre comparte el historial.
-    sentadilla_torso = _ejercicio(client, usuario, torso, "sentadilla ")
+    sentadilla_torso = _ejercicio(client, usuario, torso, "SENTADILLA")
     _serie(client, usuario, sentadilla, 100, "2026-12-01")
     _serie(client, usuario, sentadilla, 102.5, "2026-12-08")
     _serie(client, usuario, sentadilla_torso, 105, "2026-12-10", reps="4", rir=1)
@@ -97,7 +97,7 @@ def test_coincide_con_los_endpoints_de_siempre(client, usuario):
     for i in ids:
         assert p["ultimo_por_ejercicio"][str(i)] == client.get(f"/training-logs/ultimo/{i}", headers=h).json()
 
-    assert set(p["ultimo_por_nombre"]) == {"Sentadilla", "Prensa", "sentadilla "}
+    assert set(p["ultimo_por_nombre"]) == {"Sentadilla", "Prensa", "SENTADILLA"}
     for nombre, valor in p["ultimo_por_nombre"].items():
         logs = client.get(f"/training-logs/ejercicio/nombre/{nombre}/historial", headers=h).json()["logs"]
         assert valor == logs[-1]
