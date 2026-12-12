@@ -131,6 +131,33 @@ describe('Credenciales incorrectas en el login', () => {
   })
 })
 
+describe('Cerrar sesión mientras hay una renovación en curso', () => {
+  it('la respuesta tardía de /auth/refresh no vuelve a iniciar la sesión', async () => {
+    routes['GET /rutinas/'] = rutinasRequiereTokenNuevo
+    let responderRefresh!: () => void
+    routes['POST /auth/refresh'] = (c) => new Promise((resolve) => {
+      responderRefresh = () => resolve({
+        data: { user: USER, access_token: 'access-nuevo', refresh_token: 'refresh-nuevo', token_type: 'bearer' },
+        status: 200, statusText: 'OK', headers: {}, config: c,
+      })
+    })
+
+    const peticion = apiClient.get('/rutinas/').then(() => 'ok', () => 'rechazada')
+    await waitFor(() => expect(calls).toContain('POST /auth/refresh'))
+
+    // El usuario pulsa «Cerrar sesión» antes de que llegue la respuesta.
+    useAuthStore.getState().clearAuth()
+    responderRefresh()
+
+    expect(await peticion).toBe('rechazada')
+    expect(useAuthStore.getState().isAuthenticated).toBe(false)
+    expect(useAuthStore.getState().user).toBeNull()
+    expect(localStorage.getItem('access_token')).toBeNull()
+    expect(localStorage.getItem('refresh_token')).toBeNull()
+    expect(calls.filter((c) => c === 'GET /rutinas/')).toHaveLength(1) // no se reintenta
+  })
+})
+
 describe('Escenario 4: cerrar sesión voluntariamente', () => {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={new QueryClient()}>
