@@ -635,6 +635,39 @@ describe('D. Varias aperturas seguidas sin red', () => {
     }
   })
 
+
+  it('D2. Fallo 2: con red solo la lista de rutinas; sin red, un ejercicio no visitado tiene «la última vez» y peso sugerido', async () => {
+    servidorConRed()
+    const qc = abrirApp('/rutinas')
+    expect(await screen.findByText('Pierna pesada')).toBeInTheDocument()
+    await waitFor(async () => expect(await cacheGuardada()).toContain('Pierna pesada'))
+    await new Promise((r) => setTimeout(r, 50)) // da tiempo a cualquier precarga en segundo plano
+    cerrarApp(qc)
+
+    servidorSinRed()
+    modoAvion()
+    abrirApp(ejercicioDesdeRutina)
+    await waitFor(() => expect(useWorkoutStore.getState().activeExercise).not.toBeNull())
+    expect(screen.queryByText('Sin conexión · no hay datos guardados de este ejercicio')).not.toBeInTheDocument()
+    expect(screen.getByText('102.5KG / 5 REPS / RIR 2')).toBeInTheDocument()
+    expect(useWorkoutStore.getState().activeExercise?.sets[0]).toMatchObject({ peso: 102.5, repeticiones: 5 })
+  })
+
+  it('D3. Fallo 2: con red solo la lista de rutinas; sin red se llega al ejercicio desde el detalle de la rutina', async () => {
+    servidorConRed()
+    const qc = abrirApp('/rutinas')
+    expect(await screen.findByText('Pierna pesada')).toBeInTheDocument()
+    await waitFor(async () => expect(await cacheGuardada()).toContain('Pierna pesada'))
+    await new Promise((r) => setTimeout(r, 50))
+    cerrarApp(qc)
+
+    servidorSinRed()
+    modoAvion()
+    abrirApp('/rutinas')
+    fireEvent.click(await screen.findByText('Pierna pesada'))
+    fireEvent.click(await screen.findByText('Sentadilla', {}, { timeout: 500 }))
+    expect(await screen.findByText('102.5KG / 5 REPS / RIR 2')).toBeInTheDocument()
+  })
 })
 
 // ─────────────────────────────────────────────────────────────
