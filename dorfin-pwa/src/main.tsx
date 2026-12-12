@@ -1,6 +1,14 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App'
+// Fuentes servidas desde la app (precacheadas por el service worker): sin red se ven igual y
+// no hay petición a Google al abrir. Solo el subconjunto latino (incluye á, é, ñ, ¿, ¡).
+import '@fontsource/bebas-neue/latin-400.css'
+import '@fontsource/dm-sans/latin-400.css'
+import '@fontsource/dm-sans/latin-500.css'
+import '@fontsource/dm-sans/latin-600.css'
+import '@fontsource/jetbrains-mono/latin-400.css'
+import '@fontsource/jetbrains-mono/latin-500.css'
 import './index.css'
 import { warmUpApi } from './lib/api/client'
 import { iniciarEstadoDeRed } from './lib/red'

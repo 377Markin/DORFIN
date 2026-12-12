@@ -35,13 +35,11 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-        runtimeCaching: [
-          {
-            urlPattern: /^https:\/\/api\.dorfin\.app\/.*/i,
-            handler: 'NetworkFirst',
-            options: { cacheName: 'api-cache', networkTimeoutSeconds: 10 },
-          },
-        ],
+        // Las respuestas de la API NO se cachean aquí: la caché vive en IndexedDB, por usuario
+        // (docs/arquitectura/lectura-offline.md). La regla anterior apuntaba a un dominio que la
+        // app no usa y, de usarlo, habría guardado datos personales sin separar usuarios.
+        // main.tsx borra la caché 'api-cache' que pudiera haber dejado.
+        cleanupOutdatedCaches: true,
       },
     }),
   ],
