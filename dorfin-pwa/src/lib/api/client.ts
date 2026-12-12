@@ -69,6 +69,11 @@ export function refreshSession(): Promise<string> {
       timeout: 20000,
     } as RetriableConfig)
     .then(({ data }) => {
+      // Si mientras tanto se cerró sesión (o cambió de cuenta), la respuesta llega tarde:
+      // se descarta para no volver a iniciar la sesión.
+      if (localStorage.getItem('refresh_token') !== refreshToken || !useAuthStore.getState().isAuthenticated) {
+        throw new Error('Sesión cerrada durante la renovación')
+      }
       const { user, access_token, refresh_token } = data
       useAuthStore.getState().setAuth(user, access_token, refresh_token)
       return access_token as string
