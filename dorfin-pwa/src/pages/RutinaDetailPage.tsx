@@ -9,6 +9,7 @@ import { Skeleton, EmptyState } from '@/components/shared'
 import type { RutinaEjercicio } from '@/lib/api'
 import { useAuthStore } from '@/lib/stores/authStore'
 import { useSinConexion, exigirConexion } from '@/lib/red'
+import { invalidarPrecarga } from '@/lib/precarga'
 
 export default function RutinaDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -107,6 +108,7 @@ export default function RutinaDetailPage() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['rutina-ejercicios', id] })
       qc.invalidateQueries({ queryKey: ['ejercicios-todas-rutinas'] })
+      invalidarPrecarga(qc)
       setShowForm(false)
       setNombre('')
       setMusculo('')
@@ -124,6 +126,7 @@ export default function RutinaDetailPage() {
       qc.invalidateQueries({ queryKey: ['stats'] })
       qc.invalidateQueries({ queryKey: ['streak'] })
       qc.invalidateQueries({ queryKey: ['routines'] })
+      invalidarPrecarga(qc)
       // Limpiar completado del ejercicio borrado del localStorage
       setCompletados(prev => {
         const next = prev.filter(i => i !== ejercicioId)
@@ -188,7 +191,7 @@ export default function RutinaDetailPage() {
 
   useEffect(() => {
     if (todosCompletos && id) {
-      routinesApi.completar(Number(id))
+      routinesApi.completar(Number(id)).then(() => invalidarPrecarga(qc), () => undefined)
     }
   }, [todosCompletos])
 

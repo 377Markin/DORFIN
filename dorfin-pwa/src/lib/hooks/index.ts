@@ -7,6 +7,7 @@ import { trainingLogsApi } from '@/lib/api'
 import type { LoginRequest, RegisterRequest, TrainingLogCreate, EntradaHistorial } from '@/types'
 import type { ResultadoGrasa } from '@/lib/bodyfat'
 import { borrarCacheUsuario } from '@/lib/cacheConsultas'
+import { invalidarPrecarga } from '@/lib/precarga'
 
 /**
  * Cierra la sesión en el teléfono: credenciales, memoria y la caché guardada del usuario.
@@ -109,6 +110,7 @@ export function useCreateLog() {
       qc.invalidateQueries({ queryKey: ['historial-ejercicio-nombre'] })
       qc.invalidateQueries({ queryKey: ['streak'] })
       qc.invalidateQueries({ queryKey: ['stats'] })
+      invalidarPrecarga(qc)
       toast.success('¡Serie registrada! 💪')
     },
     onError: () => {
@@ -135,6 +137,7 @@ export function useCreateRoutine() {
     mutationFn: (body: RoutineCreate) => routinesApi.create(body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['routines'] })
+      invalidarPrecarga(qc)
       toast.success('Rutina creada')
     },
   })
@@ -148,6 +151,7 @@ export function useDeleteRoutine() {
       qc.invalidateQueries({ queryKey: ['routines'] })
       qc.invalidateQueries({ queryKey: ['stats'] })
       qc.invalidateQueries({ queryKey: ['streak'] })
+      invalidarPrecarga(qc)
       toast.success('Rutina eliminada')
     },
   })

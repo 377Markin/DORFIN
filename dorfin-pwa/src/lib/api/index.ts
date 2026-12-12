@@ -104,6 +104,17 @@ export const routinesApi = {
     return data
   },
 
+  /** Todo lo necesario sin red en una petición. null si el backend aún no lo tiene (404). */
+  precarga: async (): Promise<PrecargaResponse | null> => {
+    try {
+      const { data } = await apiClient.get<PrecargaResponse>('/rutinas/precarga')
+      return data
+    } catch (e) {
+      if (es404(e)) return null
+      throw e
+    }
+  },
+
   create: async (body: RoutineCreate): Promise<Routine> => {
     const { data } = await apiClient.post<Routine>('/rutinas/', body)
     return data
@@ -209,4 +220,16 @@ export const rutinaEjerciciosApi = {
   delete: async (rutinaId: number, ejercicioId: number): Promise<void> => {
     await apiClient.delete(`/rutinas/${rutinaId}/ejercicios/${ejercicioId}`)
   },
+}
+
+// ── Precarga para usar la app sin red (GET /rutinas/precarga) ─
+/** Un registro tal como lo da el historial por nombre (el último es «la última vez»). */
+export interface LogResumen { fecha: string; peso: number; repeticiones: number; rir: number; series: number }
+
+export interface PrecargaResponse {
+  rutinas: { rutina: Routine; ejercicios: RutinaEjercicio[] }[]
+  /** Igual que GET /training-logs/ultimo/{id}; null si no hay registros. */
+  ultimo_por_ejercicio: Record<string, TrainingLog | null>
+  /** Clave: el nombre tal como está guardado; valor: el último del historial por nombre o null. */
+  ultimo_por_nombre: Record<string, LogResumen | null>
 }
