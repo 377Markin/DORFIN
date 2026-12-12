@@ -5,11 +5,13 @@
  * reutiliza en todos los reintentos: el backend guarda una sola fila por (usuario, id_cliente).
  * Una serie solo sale de la cola cuando el servidor confirma (2xx). Nunca se descarta sola.
  */
-import Dexie, { type Table } from 'dexie'
 import type { AxiosError } from 'axios'
 import apiClient, { isCredentialRejected } from '@/lib/api/client'
 import { isTransient } from '@/lib/queryClient'
 import type { TrainingLogCreate } from '@/types'
+import { db } from '@/lib/db'
+
+export { db }
 
 export type EstadoCola = 'pendiente' | 'rechazada'
 
@@ -28,16 +30,6 @@ export interface SeriePendiente {
   estado: EstadoCola
   ultimo_error?: string
 }
-
-class DorfinDB extends Dexie {
-  series_pendientes!: Table<SeriePendiente, string>
-  constructor() {
-    super('dorfin')
-    this.version(1).stores({ series_pendientes: '&id_cliente, usuario_id, creada_en' })
-  }
-}
-
-export const db = new DorfinDB()
 
 /** Fecha del entrenamiento en la zona horaria del teléfono (YYYY-MM-DD), no en UTC. */
 export function fechaLocal(d: Date = new Date()): string {

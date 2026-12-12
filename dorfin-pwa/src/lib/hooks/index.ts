@@ -6,6 +6,19 @@ import { authApi } from '@/lib/api/auth'
 import { trainingLogsApi } from '@/lib/api'
 import type { LoginRequest, RegisterRequest, TrainingLogCreate, EntradaHistorial } from '@/types'
 import type { ResultadoGrasa } from '@/lib/bodyfat'
+import { borrarCacheUsuario } from '@/lib/cacheConsultas'
+
+/**
+ * Cierra la sesión en el teléfono: credenciales, memoria y la caché guardada del usuario.
+ * La cola de series (otra tabla) se conserva y se envía cuando vuelva a entrar.
+ * Primero clearAuth: así una escritura de la caché ya programada no la vuelve a crear.
+ */
+export function cerrarSesionLocal(qc: ReturnType<typeof useQueryClient>) {
+  const usuarioId = useAuthStore.getState().user?.id
+  useAuthStore.getState().clearAuth()
+  qc.clear()
+  if (usuarioId !== undefined) void borrarCacheUsuario(usuarioId)
+}
 
 // ── Auth ──────────────────────────────────────────────────────
 export function useLogin() {
@@ -44,15 +57,14 @@ export function useRegister() {
 }
 
 export function useLogout() {
-  const { clearAuth } = useAuthStore()
   const navigate = useNavigate()
   const qc = useQueryClient()
 
   return useMutation({
     mutationFn: () => authApi.logout(),
+    // También sin red: el aviso al servidor falla, pero la sesión se cierra en el teléfono.
     onSettled: () => {
-      clearAuth()
-      qc.clear()
+      cerrarSesionLocal(qc)
       navigate('/auth')
     },
   })
