@@ -3,12 +3,13 @@ import { useParams, useLocation, useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { ChevronLeft, Check, Clock, ChevronUp, ChevronDown, Zap, SkipForward } from 'lucide-react'
 import { useUltimoLog, useExercise } from '@/lib/hooks'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useIsRestoring } from '@tanstack/react-query'
 import { trainingLogsApi } from '@/lib/api'
 import { useWorkoutStore } from '@/lib/stores/workoutStore'
 import { Skeleton } from '@/components/shared'
 import { EstadoSeries, AVISO_MS } from '@/components/shared/SeriesPendientes'
-import { registrarSerie, estadoDeSerie, useColaStore } from '@/lib/sync'
+import { registrarSerie, estadoDeSerie, useColaStore, refrescarCola } from '@/lib/sync'
+import { estadoConsulta, resolverUltimaVez } from '@/lib/ultimaVez'
 import toast from 'react-hot-toast'
 import type { Exercise, RIRLevel } from '@/types'
 
@@ -40,8 +41,10 @@ function RIRSelector({ value, onChange }: { value: RIRLevel; onChange: (v: RIRLe
   )
 }
 
-function NumericStepper({ label, value, onChange, step = 1, min = 0 }: {
+function NumericStepper({ label, value, onChange, step = 1, min = 0, vacio = false }: {
   label: string; value: number; onChange: (v: number) => void; step?: number; min?: number
+  /** Sin valor conocido: muestra «—» (p. ej. peso sin datos guardados y sin conexión). */
+  vacio?: boolean
 }) {
   const interval = useRef<ReturnType<typeof setInterval> | null>(null)
   const [editing, setEditing] = useState(false)
@@ -80,9 +83,9 @@ function NumericStepper({ label, value, onChange, step = 1, min = 0 }: {
           ) : (
             <span
               className="font-display text-5xl text-dorfin-text cursor-pointer"
-              onClick={() => { setInputVal(String(value)); setEditing(true) }}
+              onClick={() => { setInputVal(vacio ? '' : String(value)); setEditing(true) }}
             >
-              {value}
+              {vacio ? '—' : value}
             </span>
           )}
         </div>
@@ -129,7 +132,7 @@ export default function EjercicioPage() {
   const { data: fetchedExercise } = useExercise(stateExercise ? null : Number(id))
   const exercise = stateExercise ?? fetchedExercise
 
-  const { data: ultimoLog, isLoading: loadingLog } = useUltimoLog(exercise?.id ?? null)
+  const qUltimo = useUltimoLog(exercise?.id ?? null)
   const rirObjetivo: number[] = location.state?.rir_objetivo ?? []
   const [guardando, setGuardando] = useState(false)
 
@@ -143,7 +146,7 @@ export default function EjercicioPage() {
   const [warmupResting, setWarmupResting] = useState(false)
   const [currentSerie, setCurrentSerie] = useState(1)
   // Busca último log por nombre para compartir historial entre días
-  const { data: ultimoLogNombreData, isError: historialFallo } = useQuery({
+  const qNombre = useQuery({
     queryKey: ['ultimo-log-nombre', exercise?.nombre],
     staleTime: 0,
     queryFn: async () => {
@@ -154,14 +157,29 @@ export default function EjercicioPage() {
     },
     enabled: !!exercise?.nombre,
   })
-  // Si el historial no se pudo cargar (sin red, servidor caído), se entrena sin él:
-  // antes la pantalla se quedaba cargando para siempre y no dejaba registrar la serie.
-  const ultimoLogNombre = historialFallo ? null : ultimoLogNombreData
-  const initialized = useRef(false)
+  const restaurando = useIsRestoring()
 
-  const lastPeso = ultimoLogNombre
-    ? ultimoLogNombre.peso
-    : (ultimoLog?.anotaciones ? parseFloat(String(ultimoLog.anotaciones)) : 0)
+  // Series de este ejercicio que siguen en la cola del teléfono y son de antes de abrir la
+  // pantalla (las de hoy, mientras entrenas, no cuentan como «la última vez»).
+  const apertura = useRef(Date.now())
+  const colaCargada = useColaStore((s) => s.cargada)
+  const pendientes = useColaStore((s) => s.pendientes)
+  useEffect(() => { void refrescarCola() }, [])
+  const enColaPrevia = exercise
+    ? pendientes.filter((p) => p.cuerpo.ejercicio_id === exercise.id && p.creada_en < apertura.current).slice(-1)[0]
+    : undefined
+
+  // Lo que se sabe de «la última vez» (docs/arquitectura/lectura-offline.md, sección 6):
+  // de la cola, del servidor (o su copia guardada), «no hay» (el servidor lo dijo) o
+  // «no se pudo cargar» (sin red y sin copia). Nunca se confunden las dos últimas.
+  const ultimaVez = resolverUltimaVez({
+    restaurando, colaCargada, enCola: enColaPrevia,
+    porNombre: estadoConsulta(qNombre), porId: estadoConsulta(qUltimo),
+  })
+  const lastPeso = ultimaVez.tipo === 'dato' ? ultimaVez.peso : 0
+  const initialized = useRef(false)
+  /** Se inicializó sin saber el peso: se muestra «—» y hay que indicarlo antes de registrar. */
+  const [pesoSinDato, setPesoSinDato] = useState(false)
 
   // Series de aproximación calculadas
   const warmupSets = WARMUP_SETS.map(s => ({
@@ -175,25 +193,32 @@ export default function EjercicioPage() {
   const allDone = completedCount >= TOTAL_SERIES
 
   useEffect(() => {
-    if (exercise && ultimoLog !== undefined && ultimoLogNombre !== undefined && !initialized.current) {
+    if (!exercise || ultimaVez.tipo === 'cargando') return
+    if (!initialized.current) {
       initialized.current = true
       stopRestTimer()
-      // Usa el log más reciente entre ultimoLog (por ID) y ultimoLogNombre (por nombre entre todos los días).
-      // Si hay una serie de este ejercicio aún en la cola del teléfono, es más reciente que ambos.
-      const enCola = useColaStore.getState().pendientes.filter((p) => p.cuerpo.ejercicio_id === exercise.id).slice(-1)[0]
-      const defaultPeso = enCola
-        ? parseFloat(String(enCola.cuerpo.anotaciones)) || 0
-        : ultimoLogNombre
-        ? ultimoLogNombre.peso
-        : (ultimoLog?.anotaciones ? parseFloat(String(ultimoLog.anotaciones)) : 0)
-      const defaultReps = enCola
-        ? parseInt(enCola.cuerpo.repeticiones) || 10
-        : ultimoLogNombre
-        ? ultimoLogNombre.repeticiones
-        : (ultimoLog ? parseInt(String(ultimoLog.repeticiones)) || 10 : 10)
-      startExercise(exercise, TOTAL_SERIES, defaultPeso, defaultReps, rirObjetivo)
+      // Sin red no se espera a los reintentos: se entrena con lo que haya.
+      const conDato = ultimaVez.tipo === 'dato'
+      startExercise(exercise, TOTAL_SERIES, conDato ? ultimaVez.peso : 0, conDato ? ultimaVez.reps : 10, rirObjetivo)
+      setPesoSinDato(ultimaVez.tipo === 'sin-datos')
+    } else if (pesoSinDato && ultimaVez.tipo === 'dato') {
+      // El dato llegó después (volvió la red o despertó el servidor) y aún no has tocado el peso.
+      for (const s of useWorkoutStore.getState().activeExercise?.sets ?? []) {
+        if (!s.completada) updateSet(s.serieNum, { peso: ultimaVez.peso, repeticiones: ultimaVez.reps })
+      }
+      setPesoSinDato(false)
     }
-  }, [exercise, ultimoLog, ultimoLogNombre])
+  }, [exercise, ultimaVez.tipo, ultimaVez.tipo === 'dato' ? ultimaVez.peso : null])
+
+  /** Al elegir el peso a mano cuando no había dato: se aplica también a las series que faltan. */
+  const cambiarPeso = (v: number) => {
+    if (pesoSinDato) {
+      for (const s of activeExercise?.sets ?? []) if (!s.completada) updateSet(s.serieNum, { peso: v })
+      setPesoSinDato(false)
+    } else {
+      updateSet(currentSerie, { peso: v })
+    }
+  }
 
   const timerStarted = useRef(false)
   useEffect(() => {
@@ -235,6 +260,10 @@ export default function EjercicioPage() {
   // el descanso arranca y se pasa a la siguiente aunque el servidor esté dormido o no haya red.
   const handleCompleteSet = async () => {
     if (!currentSet || !exercise || guardando) return
+    if (pesoSinDato) {
+      toast('Indica el peso de la serie: sin conexión no hay datos guardados de este ejercicio.', { icon: '⚖️', id: 'peso-sin-dato' })
+      return
+    }
     setGuardando(true)
     let idCliente: string
     try {
@@ -321,30 +350,23 @@ export default function EjercicioPage() {
 
       <div className="px-5 space-y-4 mt-4">
         {/* Último log */}
-        {(loadingLog || ultimoLogNombre === undefined) ? (
+        {ultimaVez.tipo === 'cargando' ? (
           <Skeleton className="h-16 w-full" />
-        ) : (ultimoLogNombre || ultimoLog) ? (
+        ) : ultimaVez.tipo === 'dato' ? (
           <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}
             className="card border-dorfin-purple/50 p-4 text-center">
             <p className="text-dorfin-muted text-xs font-medium tracking-wide uppercase mb-1">La última vez</p>
-            {(() => {
-              const logRef = ultimoLogNombre ?? ultimoLog
-              const peso = ultimoLogNombre
-                ? ultimoLogNombre.peso
-                : (ultimoLog?.anotaciones ?? '?')
-              const reps = ultimoLogNombre
-                ? ultimoLogNombre.repeticiones
-                : ultimoLog?.repeticiones
-              const rir = ultimoLogNombre
-                ? ultimoLogNombre.rir
-                : ultimoLog?.rir
-              return (
-                <p className="font-display text-xl text-dorfin-text">
-                  {peso}KG / {reps} REPS / RIR {rir}
-                </p>
-              )
-            })()}
+            <p className="font-display text-xl text-dorfin-text">
+              {ultimaVez.peso}KG / {ultimaVez.reps} REPS / RIR {ultimaVez.rir}
+            </p>
+            {ultimaVez.origen === 'cola' && (
+              <p className="text-yellow-300 text-[11px] mt-1">En el teléfono · sin sincronizar</p>
+            )}
           </motion.div>
+        ) : ultimaVez.tipo === 'sin-datos' ? (
+          <div className="card p-3 border-dashed border-yellow-300/40">
+            <p className="text-yellow-300 text-xs text-center">Sin conexión · no hay datos guardados de este ejercicio</p>
+          </div>
         ) : (
           <div className="card p-3 border-dashed border-dorfin-border">
             <p className="text-dorfin-faint text-xs text-center">Sin registro previo — primer intento 💪</p>
@@ -392,7 +414,9 @@ export default function EjercicioPage() {
                   </div>
                   {lastPeso === 0 && (
                     <p className="text-dorfin-faint text-xs mt-3">
-                      Sin registro previo — usa un peso ligero con el que te sientas cómodo
+                      {ultimaVez.tipo === 'sin-datos'
+                        ? 'Sin conexión: no hay datos guardados de este ejercicio. Usa un peso con el que te sientas cómodo'
+                        : 'Sin registro previo — usa un peso ligero con el que te sientas cómodo'}
                     </p>
                   )}
                 </div>
@@ -453,7 +477,7 @@ export default function EjercicioPage() {
                   {currentSerie} <span className="text-dorfin-faint text-2xl">de {TOTAL_SERIES}</span>
                 </p>
               </div>
-              <NumericStepper label="Peso (KG)" value={currentSet.peso} step={2.5} onChange={(v) => updateSet(currentSerie, { peso: v })} />
+              <NumericStepper label="Peso (KG)" value={currentSet.peso} vacio={pesoSinDato} step={2.5} onChange={cambiarPeso} />
               <NumericStepper label="Repeticiones" value={currentSet.repeticiones} min={1} onChange={(v) => updateSet(currentSerie, { repeticiones: v })} />
               <div>
                 <p className="text-dorfin-muted text-xs font-medium tracking-widest uppercase mb-2">Esfuerzo (RIR)</p>
