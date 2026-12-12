@@ -26,8 +26,8 @@ jobs:
           fi
       - name: Sin credenciales evidentes en el árbol actual
         run: |
-          if git grep -nIE 'postgres(ql)?://[^:@/ ]+:[^@/ ]{6,}@[^/ ]*neon\.tech|re_[A-Za-z0-9]{8,}_[A-Za-z0-9]{8,}|SECRET_KEY=[0-9a-f]{32,}' -- . ':!*.lock' ':!package-lock.json'; then
-            echo "::error::Posible credencial en el código"; exit 1
+          if git grep -lIE 'postgres(ql)?://[^:@/ ]+:[^@/ ]{6,}@[^/ ]*neon\.tech|re_[A-Za-z0-9]{8,}_[A-Za-z0-9]{8,}|SECRET_KEY=[0-9a-f]{32,}' -- . ':!*.lock' ':!package-lock.json'; then
+            echo "::error::Posible credencial en los archivos listados arriba (no se muestra el contenido)"; exit 1
           fi
 
   backend:
