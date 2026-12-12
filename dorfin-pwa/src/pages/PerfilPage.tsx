@@ -1,11 +1,14 @@
 import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { User as UserIcon, LogOut, Dumbbell, Star, TrendingUp, Award, Settings, X, Check, Trash2, ChevronRight } from 'lucide-react'
-import { useStats, useLogout } from '@/lib/hooks'
+import { useStats, useLogout, cerrarSesionLocal } from '@/lib/hooks'
 import { useColaStore } from '@/lib/sync'
+import { NotaSinSincronizar } from '@/components/shared/SeriesPendientes'
+import { useSinConexion, exigirConexion } from '@/lib/red'
 import { useAuthStore } from '@/lib/stores/authStore'
 import { Skeleton } from '@/components/shared'
 import { useMutation, useQueryClient, useQuery } from '@tanstack/react-query'
+import { useIsRestoring } from '@tanstack/react-query'
 import apiClient from '@/lib/api/client'
 import { authApi } from '@/lib/api/auth'
 import { trainingLogsApi } from '@/lib/api'
@@ -484,9 +487,14 @@ function ResetPasswordFlow({ email, onClose }: { email: string; onClose: () => v
 export default function PerfilPage() {
   const user = useAuthStore((s) => s.user)
   const updateUser = useAuthStore((s) => s.updateUser)
-  const clearAuth = useAuthStore((s) => s.clearAuth)
-  const { data: stats, isLoading } = useStats()
+  const { data: stats, isLoading: cargandoStats } = useStats()
+  // Mientras se restaura la caché del teléfono, cuenta como «cargando» (no «sin datos»).
+  const restaurando = useIsRestoring()
+  const isLoading = cargandoStats || restaurando
   const logout = useLogout()
+  // Sin conexión: cambiar la meta o borrar la cuenta necesita el servidor (cerrar sesión no).
+  const sinConexion = useSinConexion()
+  const conRed = <A extends unknown[]>(f: (...a: A) => void) => exigirConexion(sinConexion, f)
   const enCola = useColaStore((s) => s.pendientes.length)
   const cerrarSesion = () => {
     if (enCola > 0 && !window.confirm(
@@ -530,7 +538,7 @@ export default function PerfilPage() {
   const deleteAccount = useMutation({
     mutationFn: () => apiClient.delete('/auth/me'),
     onSuccess: () => {
-      clearAuth()
+      cerrarSesionLocal(qc)
       navigate('/auth')
       toast.success('Cuenta eliminada')
     },
@@ -615,6 +623,7 @@ export default function PerfilPage() {
               <StatBadge icon={Star} label="PRs nuevos" value={stats?.prs_nuevos ?? 0} />
             </div>
           )}
+          <NotaSinSincronizar className="mt-2" />
         </div>
 
         {/* Volumen semanal */}
@@ -706,7 +715,7 @@ export default function PerfilPage() {
                     </button>
                   ))}
                 </div>
-                <button onClick={() => updateMeta.mutate(selectedMeta)}
+                <button onClick={conRed(() => updateMeta.mutate(selectedMeta))}
                   disabled={updateMeta.isPending || selectedMeta === user?.meta || !selectedMeta}
                   className="btn-primary w-full mt-4 flex items-center justify-center gap-2">
                   <Check size={16} /> Guardar meta
@@ -719,7 +728,7 @@ export default function PerfilPage() {
               <div className="border-t border-dorfin-border pt-5">
                 <p className="text-dorfin-muted text-xs uppercase tracking-widest mb-3">Zona de peligro</p>
                 {!showDeleteConfirm ? (
-                  <button onClick={() => setShowDeleteConfirm(true)}
+                  <button onClick={conRed(() => setShowDeleteConfirm(true))}
                     className="w-full flex items-center justify-center gap-2 text-red-400 border border-red-400/20 rounded-2xl py-3 hover:bg-red-400/5 transition-colors text-sm font-medium">
                     <Trash2 size={16} /> Eliminar cuenta
                   </button>

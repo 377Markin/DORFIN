@@ -1,12 +1,17 @@
+import { useIsRestoring } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
 import { Flame, Calendar } from 'lucide-react'
 import { useStreak } from '@/lib/hooks'
 import { useAuthStore } from '@/lib/stores/authStore'
 import { Skeleton } from '@/components/shared'
+import { NotaSinSincronizar } from '@/components/shared/SeriesPendientes'
 
 export default function HomePage() {
   const user = useAuthStore((s) => s.user)
-  const { data: streak, isLoading } = useStreak()
+  const { data: streak, isLoading: cargandoRacha } = useStreak()
+  // Mientras se restaura la caché del teléfono, cuenta como «cargando» (no «sin datos»).
+  const restaurando = useIsRestoring()
+  const isLoading = cargandoRacha || restaurando
 
   return (
     <div className="min-h-dvh bg-dorfin-bg pb-24">
@@ -45,11 +50,11 @@ export default function HomePage() {
               <div className="relative">
                 <Flame size={44} className="text-dorfin-green" />
                 <span className="absolute inset-0 flex items-center justify-center font-display text-lg text-dorfin-bg">
-                  {streak?.racha ?? 0}
+                  {streak?.racha ?? '—'}
                 </span>
               </div>
               <div>
-                <p className="font-display text-4xl text-dorfin-green">{streak?.racha ?? 0}</p>
+                <p className="font-display text-4xl text-dorfin-green">{streak?.racha ?? '—'}</p>
                 <p className="text-dorfin-muted text-xs">días</p>
               </div>
             </div>
@@ -92,6 +97,7 @@ export default function HomePage() {
           )}
         </motion.div>
       </div>
+      <NotaSinSincronizar className="px-5 mt-2" />
 
       {/* Quick access — go to routines */}
       <motion.div
