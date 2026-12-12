@@ -1,21 +1,26 @@
-import sys
-sys.path.insert(0, 'app/models')
 from app.models.user import User
+from app.utils.jwt import hash_password, verify_password
+
+
+def _usuario():
+    return User("Atleta", "atleta@example.com", hash_password("1234"), "2000-01-01", 177, 80, "Hipertrofia")
+
 
 def test_verificar_contrasena_correcta():
-    u = User("Mahicol", 19, 177, 97, "Hipertrofia", "mahi@gmail.com", "1234", "04/19/2026")
-    assert u.verificar_contrasena("1234") == True
+    assert verify_password("1234", _usuario().contrasena)
 
-def test_verificar_email_correcto():
-    u = User("Mahicol", 19, 177, 97, "Hipertrofia", "mahi@gmail.com", "1234", "04/19/2026")
-    assert u.email == "mahi@gmail.com"
 
-def test_cambiar_contrasena():
-    u = User("Mahicol", 19, 177, 97, "Hipertrofia", "mahi@gmail.com", "1234", "04/19/2026")
-    u.cambiar_contrasena("1234", "nueva123")
-    assert u.verificar_contrasena("nueva123") == True
+def test_verificar_contrasena_incorrecta():
+    assert not verify_password("otra", _usuario().contrasena)
 
-def test_cambiar_contrasena_incorrecta():
-    u = User("Mahicol", 19, 177, 97, "Hipertrofia", "mahi@gmail.com", "1234", "04/19/2026")
-    u.cambiar_contrasena("wrongpass", "nueva123")
-    assert u.verificar_contrasena("1234") == True 
+
+def test_email_y_to_dict():
+    u = _usuario()
+    assert u.email == "atleta@example.com"
+    d = u.to_dict()
+    assert d["email"] == "atleta@example.com"
+    assert "contrasena" not in d
+
+
+def test_fecha_creacion_por_defecto():
+    assert _usuario().fecha_creacion is not None

@@ -139,7 +139,10 @@ def refresh_token(request: Request, body: RefreshRequest, db: Session = Depends(
     if payload.get("type") != "refresh":
         raise HTTPException(status_code=401, detail="Token de refresh inválido")
 
-    user_id = payload.get("sub")
+    try:
+        user_id = int(payload.get("sub"))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=401, detail="Token de refresh inválido")
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=401, detail="Usuario no encontrado")
