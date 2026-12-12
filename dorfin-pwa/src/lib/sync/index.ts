@@ -4,6 +4,7 @@
 import { create } from 'zustand'
 import apiClient from '@/lib/api/client'
 import { useAuthStore } from '@/lib/stores/authStore'
+import { navegadorSinRed } from '@/lib/red'
 import {
   descartarSerie, encolarSerie, listarCola, nuevoIdCliente, reactivarSerie, sincronizarSeries, cuerpoSerie,
   type DatosSerie, type ResultadoSync, type SeriePendiente,
@@ -16,6 +17,8 @@ interface ColaState {
   pendientes: SeriePendiente[]
   /** id_cliente de las series confirmadas por el servidor en esta sesión de la app. */
   sincronizadas: string[]
+  /** true en cuanto se ha leído la cola de IndexedDB al menos una vez. */
+  cargada: boolean
   requiereSesion: boolean
   sincronizando: boolean
 }
@@ -23,6 +26,7 @@ interface ColaState {
 export const useColaStore = create<ColaState>()(() => ({
   pendientes: [],
   sincronizadas: [],
+  cargada: false,
   requiereSesion: false,
   sincronizando: false,
 }))
@@ -34,9 +38,10 @@ const usuarioActual = () => {
 
 export async function refrescarCola(): Promise<void> {
   try {
-    useColaStore.setState({ pendientes: await listarCola(usuarioActual()) })
+    useColaStore.setState({ pendientes: await listarCola(usuarioActual()), cargada: true })
   } catch {
     // IndexedDB no disponible: se mantiene lo último conocido.
+    useColaStore.setState({ cargada: true })
   }
 }
 
@@ -52,7 +57,8 @@ export function alSincronizar(f: Oyente): () => void {
 /** Sincroniza ya las series del usuario con sesión iniciada. Nunca lanza. */
 export async function sincronizarAhora(): Promise<ResultadoSync | null> {
   const uid = usuarioActual()
-  if (uid === undefined) { await refrescarCola(); return null }
+  // Sin sesión, o el teléfono sabe que no hay red: no se intenta (se hará con el evento online).
+  if (uid === undefined || navegadorSinRed()) { await refrescarCola(); return null }
   useColaStore.setState({ sincronizando: true })
   try {
     const r = await sincronizarSeries(uid)
@@ -116,7 +122,7 @@ export const sincronizador = { intervaloMs: 30000 }
 
 /**
  * Sincroniza al arrancar, al volver la red, al volver a la app y cada `intervaloMs`
- * mientras haya pendientes. Devuelve la función para pararlo.
+ * mientras haya pendientes. Si navigator.onLine es false no envía nada. Devuelve la función para pararlo.
  */
 export function iniciarSincronizador(): () => void {
   const disparar = () => { void sincronizarAhora() }
@@ -124,7 +130,7 @@ export function iniciarSincronizador(): () => void {
   window.addEventListener('online', disparar)
   document.addEventListener('visibilitychange', alVolver)
   const intervalo = setInterval(() => {
-    if (useColaStore.getState().pendientes.some((p) => p.estado === 'pendiente')) disparar()
+    if (!navegadorSinRed() && useColaStore.getState().pendientes.some((p) => p.estado === 'pendiente')) disparar()
   }, sincronizador.intervaloMs)
   disparar()
   return () => {

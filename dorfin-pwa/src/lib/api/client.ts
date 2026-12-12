@@ -1,6 +1,8 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios'
 import { useAuthStore } from '@/lib/stores/authStore'
+import { onlineManager } from '@tanstack/react-query'
 import { REQUEST_TIMEOUT_MS } from '@/lib/queryClient'
+import { navegadorSinRed, useRedStore } from '@/lib/red'
 
 const BASE_URL = (import.meta as any).env?.VITE_API_URL || 'http://localhost:8000'
 
@@ -13,10 +15,29 @@ export const apiClient = axios.create({
 /**
  * Despierta el backend en cuanto se abre la app, en paralelo a la carga de la interfaz.
  * GET / es una petición "simple" (sin cabeceras propias): no necesita preflight CORS.
+ * Si el teléfono sabe que no hay red, no sale nada: se despierta al volver la red.
  */
-export function warmUpApi(fetchImpl: typeof fetch = fetch) {
-  return fetchImpl(`${BASE_URL}/`, { method: 'GET', cache: 'no-store' }).catch(() => undefined)
+export function warmUpApi(fetchImpl: typeof fetch = fetch): Promise<unknown> {
+  if (navegadorSinRed()) {
+    window.addEventListener('online', () => { void warmUpApi(fetchImpl) }, { once: true })
+    return Promise.resolve(undefined)
+  }
+  // Además dice pronto si hay salida a internet (para el indicador «Sin conexión»): si la
+  // petición ni siquiera llega, fetch rechaza. Render dormido no rechaza: tarda en responder.
+  return fetchImpl(`${BASE_URL}/`, { method: 'GET', cache: 'no-store' }).then(
+    () => { useRedStore.setState({ sinRespuesta: false }) },
+    () => { useRedStore.setState({ sinRespuesta: true }) },
+  )
 }
+
+/** Comprueba si ya hay salida a internet (actualiza sinRespuesta por los interceptores). */
+export function comprobarConexion(): Promise<void> {
+  return apiClient.get('/', { timeout: 10000 }).then(() => undefined, () => undefined)
+}
+
+/** Error de axios para una petición que no llegó a salir porque no hay red. */
+export const errorSinRed = (config?: InternalAxiosRequestConfig) =>
+  new AxiosError('Sin conexión', AxiosError.ERR_NETWORK, config)
 
 type RetriableConfig = InternalAxiosRequestConfig & { _retry?: boolean; _skipAuthRefresh?: boolean }
 
@@ -35,6 +56,17 @@ const isAuthEndpoint = (url?: string) => !!url && AUTH_ENDPOINTS.some((p) => url
 export function expireSession() {
   useAuthStore.getState().clearAuth()
 }
+
+// ── Request interceptor: sin red no sale nada ─────────────────
+// Con navigator.onLine === false no se intenta la red (ni consultas ni envíos de la cola):
+// la petición falla al instante como «sin red» y TanStack espera a que vuelva.
+apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
+  if (navegadorSinRed()) {
+    onlineManager.setOnline(false)
+    throw errorSinRed(config)
+  }
+  return config
+})
 
 // ── Request interceptor: adjuntar access token ────────────────
 apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
@@ -87,8 +119,15 @@ export function refreshSession(): Promise<string> {
 
 // ── Response interceptor: 401 → renovar y reintentar ──────────
 apiClient.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    if (useRedStore.getState().sinRespuesta) useRedStore.setState({ sinRespuesta: false })
+    return response
+  },
   async (error: AxiosError) => {
+    // Para el indicador «Sin conexión»: sin respuesta y no por timeout (Render despertando).
+    if (error.response) useRedStore.setState({ sinRespuesta: false })
+    else if (error.code === AxiosError.ERR_NETWORK) useRedStore.setState({ sinRespuesta: true })
+
     const originalRequest = error.config as RetriableConfig | undefined
 
     if (

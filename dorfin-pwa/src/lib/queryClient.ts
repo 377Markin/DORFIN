@@ -1,5 +1,6 @@
 import { QueryClient } from '@tanstack/react-query'
 import type { AxiosError } from 'axios'
+import { navegadorSinRed } from '@/lib/red'
 
 /**
  * El backend (Render, plan gratuito) se duerme tras un rato sin tráfico y tarda
@@ -19,6 +20,9 @@ export function isTransient(error: unknown): boolean {
 }
 
 export function shouldRetryQuery(failureCount: number, error: unknown): boolean {
+  // En modo avión no se reintenta: la pantalla pasa enseguida a lo guardado o a «sin conexión»,
+  // y la consulta se vuelve a pedir sola al volver la red (refetchOnReconnect).
+  if (navegadorSinRed()) return false
   return failureCount < MAX_RETRIES && isTransient(error)
 }
 
@@ -26,10 +30,24 @@ export function retryDelay(attempt: number): number {
   return Math.min(1000 * 2 ** attempt, 8000)
 }
 
+/**
+ * Las consultas no se borran de memoria: si una que nadie mira se borrara, desaparecería
+ * también de la copia del teléfono en la siguiente escritura. La edad máxima (30 días) la
+ * aplica cacheConsultas al guardar y al restaurar.
+ * Ojo: NO usar 30 días en ms: pasa de 2^31−1 y setTimeout lo convierte en ~1 ms (se borraría
+ * todo al instante). TanStack trata Infinity como «nunca».
+ */
+export const GC_TIME_MS = Infinity
+
 export function createQueryClient() {
   return new QueryClient({
     defaultOptions: {
       queries: {
+        // offlineFirst: lo guardado se muestra ya y la consulta se intenta una vez; si no hay
+        // red, los reintentos esperan a que vuelva (docs/arquitectura/lectura-offline.md).
+        // Con navigator.onLine === false el interceptor de axios corta la petición sin salir.
+        networkMode: 'offlineFirst',
+        gcTime: GC_TIME_MS,
         retry: shouldRetryQuery,
         retryDelay,
         // Si algo falló, se vuelve a pedir al volver a la app (iOS suspende la PWA en segundo plano).
