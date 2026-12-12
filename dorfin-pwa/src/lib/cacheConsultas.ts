@@ -1,8 +1,11 @@
 /**
  * Copia de las consultas al servidor en el teléfono (docs/arquitectura/lectura-offline.md).
  *
- * Se guarda en IndexedDB (tabla cache_consultas), una fila por usuario, solo lo que está en
- * la lista CLAVES_PERSISTIDAS y en estado success. Dura 30 días. Al cerrar sesión se borra
+ * Se guarda en IndexedDB (tabla cache_consultas), una fila por usuario, lo que está en la
+ * lista CLAVES_PERSISTIDAS y tiene datos. Dura 30 días.
+ *
+ * Invariante (sección 13): una sesión sin red nunca borra ni empeora la copia guardada. Solo
+ * una respuesta correcta del servidor (dataUpdatedAt más nuevo) reemplaza un dato guardado. Al cerrar sesión se borra
  * la del usuario; la cola de series (otra tabla) no se toca.
  */
 import type { Query, QueryClient } from '@tanstack/react-query'
@@ -44,9 +47,13 @@ export const persistencia = { esperaMs: 1000 }
 
 export const claveCache = (usuarioId: number) => `rq-u${usuarioId}`
 
-export function debePersistir(q: Query): boolean {
+/**
+ * Toda consulta de la lista con datos, sea cual sea su estado: si la última actualización
+ * falló (status 'error', p. ej. sin red), sus datos siguen siendo el último dato bueno.
+ * dataUpdatedAt solo cambia con una respuesta correcta del servidor.
+ */
+export function debePersistir(q: Pick<Query, 'queryKey' | 'state'>): boolean {
   return (
-    q.state.status === 'success' &&
     q.state.data !== undefined &&
     CLAVES_PERSISTIDAS.has(String(q.queryKey[0])) &&
     Date.now() - q.state.dataUpdatedAt < MAX_EDAD_CACHE_MS
@@ -58,7 +65,11 @@ const usuarioConSesion = () => {
   return isAuthenticated && user ? user.id : undefined
 }
 
-/** Quita errores (AxiosError no se puede guardar en IndexedDB) y estados de petición en curso. */
+/**
+ * Quita errores (AxiosError no se puede guardar en IndexedDB) y estados de petición en curso.
+ * Una consulta con datos se guarda como 'success': al reabrir es un dato viejo, no un error
+ * (se vuelve a pedir porque está vencida).
+ */
 function limpiar(c: PersistedClient): PersistedClient {
   return {
     ...c,
@@ -66,7 +77,11 @@ function limpiar(c: PersistedClient): PersistedClient {
       mutations: [],
       queries: c.clientState.queries.map((q) => ({
         ...q,
-        state: { ...q.state, error: null, fetchFailureReason: null, fetchFailureCount: 0, fetchStatus: 'idle' },
+        state: {
+          ...q.state,
+          ...(q.state.data !== undefined && { status: 'success' as const }),
+          error: null, fetchFailureReason: null, fetchFailureCount: 0, fetchStatus: 'idle' as const,
+        },
       })),
     },
   }
