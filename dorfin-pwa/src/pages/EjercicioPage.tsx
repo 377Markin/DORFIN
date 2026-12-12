@@ -140,7 +140,7 @@ export default function EjercicioPage() {
   const [warmupResting, setWarmupResting] = useState(false)
   const [currentSerie, setCurrentSerie] = useState(1)
   // Busca último log por nombre para compartir historial entre días
-  const { data: ultimoLogNombre } = useQuery({
+  const { data: ultimoLogNombreData, isError: historialFallo } = useQuery({
     queryKey: ['ultimo-log-nombre', exercise?.nombre],
     staleTime: 0,
     queryFn: async () => {
@@ -151,6 +151,9 @@ export default function EjercicioPage() {
     },
     enabled: !!exercise?.nombre,
   })
+  // Si el historial no se pudo cargar (sin red, servidor caído), se entrena sin él:
+  // antes la pantalla se quedaba cargando para siempre y no dejaba registrar la serie.
+  const ultimoLogNombre = historialFallo ? null : ultimoLogNombreData
   const initialized = useRef(false)
 
   const lastPeso = ultimoLogNombre

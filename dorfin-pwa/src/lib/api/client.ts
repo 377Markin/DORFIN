@@ -1,13 +1,22 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios'
 import { useAuthStore } from '@/lib/stores/authStore'
+import { REQUEST_TIMEOUT_MS } from '@/lib/queryClient'
 
 const BASE_URL = (import.meta as any).env?.VITE_API_URL || 'http://localhost:8000'
 
 export const apiClient = axios.create({
   baseURL: BASE_URL,
   headers: { 'Content-Type': 'application/json' },
-  timeout: 15000,
+  timeout: REQUEST_TIMEOUT_MS,
 })
+
+/**
+ * Despierta el backend en cuanto se abre la app, en paralelo a la carga de la interfaz.
+ * GET / es una petición "simple" (sin cabeceras propias): no necesita preflight CORS.
+ */
+export function warmUpApi(fetchImpl: typeof fetch = fetch) {
+  return fetchImpl(`${BASE_URL}/`, { method: 'GET', cache: 'no-store' }).catch(() => undefined)
+}
 
 type RetriableConfig = InternalAxiosRequestConfig & { _retry?: boolean; _skipAuthRefresh?: boolean }
 
