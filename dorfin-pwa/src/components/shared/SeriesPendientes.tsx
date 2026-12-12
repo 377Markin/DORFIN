@@ -1,0 +1,144 @@
+/**
+ * Series pendientes de sincronizar (docs/arquitectura/registro-offline.md, sección 5).
+ *
+ * - SincronizadorSeries: arranca la sincronización y refresca las consultas cuando el
+ *   servidor confirma series. Sin interfaz.
+ * - IndicadorPendientes: píldora fija que solo aparece si hay series en la cola; al tocarla
+ *   muestra la lista, «Reintentar ahora» y, para las rechazadas, «Descartar».
+ * - EstadoSeries: el estado de cada serie completada en la pantalla del ejercicio.
+ */
+import { useEffect, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import toast from 'react-hot-toast'
+import { CloudOff, AlertTriangle, RefreshCw, X } from 'lucide-react'
+import { useAuthStore } from '@/lib/stores/authStore'
+import {
+  alSincronizar, descartar, estadoDeSerie, iniciarSincronizador, refrescarCola, reintentar, useColaStore,
+  type EstadoSerie,
+} from '@/lib/sync'
+
+/** Lo que se envía tarde (más de AVISO_MS después de completarla) se anuncia al confirmarse. */
+export const AVISO_MS = 2000
+
+export function SincronizadorSeries() {
+  const qc = useQueryClient()
+  const usuarioId = useAuthStore((s) => (s.isAuthenticated ? s.user?.id : undefined))
+
+  useEffect(() => alSincronizar((r) => {
+    qc.invalidateQueries({ queryKey: ['ultimo-log'] })
+    qc.invalidateQueries({ queryKey: ['ultimo-log-nombre'] })
+    qc.invalidateQueries({ queryKey: ['historial-ejercicio-nombre'] })
+    qc.invalidateQueries({ queryKey: ['streak'] })
+    qc.invalidateQueries({ queryKey: ['stats'] })
+    const tardias = r.enviadas.filter((s) => Date.now() - s.creada_en > AVISO_MS).length
+    if (tardias > 0) toast.success(tardias === 1 ? '✓ 1 serie sincronizada' : `✓ ${tardias} series sincronizadas`)
+  }), [qc])
+
+  // Se reinicia al cambiar de usuario: solo se envían las series de quien tiene la sesión.
+  useEffect(() => iniciarSincronizador(), [usuarioId])
+
+  return null
+}
+
+export function IndicadorPendientes() {
+  const { pendientes, requiereSesion, sincronizando } = useColaStore()
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
+  const [abierto, setAbierto] = useState(false)
+
+  useEffect(() => { void refrescarCola() }, [isAuthenticated])
+
+  if (pendientes.length === 0) return null
+  const rechazadas = pendientes.filter((p) => p.estado === 'rechazada').length
+  const sinSesion = !isAuthenticated || requiereSesion
+
+  const resumen = rechazadas > 0
+    ? `${rechazadas} ${rechazadas === 1 ? 'serie no se pudo guardar' : 'series no se pudieron guardar'}`
+    : `${pendientes.length} ${pendientes.length === 1 ? 'serie pendiente' : 'series pendientes'}`
+
+  return (
+    <div className="fixed top-3 right-3 z-50 max-w-[calc(100vw-1.5rem)]" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+      <button
+        onClick={() => setAbierto((v) => !v)}
+        className={`ml-auto flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium border shadow ${
+          rechazadas > 0 ? 'bg-red-500/15 text-red-300 border-red-400/40' : 'bg-dorfin-card text-yellow-300 border-yellow-300/30'
+        }`}
+      >
+        {rechazadas > 0 ? <AlertTriangle size={14} /> : <CloudOff size={14} />}
+        {resumen}
+      </button>
+
+      {abierto && (
+        <div className="mt-2 w-80 max-w-full ml-auto card p-3 space-y-2 text-xs bg-dorfin-card border border-dorfin-border rounded-2xl shadow-lg">
+          <div className="flex items-center justify-between">
+            <p className="text-dorfin-text font-medium">Guardadas en el teléfono</p>
+            <button aria-label="Cerrar" onClick={() => setAbierto(false)} className="text-dorfin-muted"><X size={14} /></button>
+          </div>
+          {sinSesion && <p className="text-yellow-300">Inicia sesión para sincronizarlas.</p>}
+          <ul className="space-y-1.5 max-h-64 overflow-y-auto">
+            {pendientes.map((p) => (
+              <li key={p.id_cliente} className="flex items-center justify-between gap-2 rounded-xl bg-dorfin-surface px-2 py-1.5">
+                <div className="min-w-0">
+                  <p className="text-dorfin-text truncate">{p.nombre}</p>
+                  <p className="text-dorfin-muted">
+                    {p.cuerpo.anotaciones} kg × {p.cuerpo.repeticiones} · RIR {p.cuerpo.rir} · {p.cuerpo.fecha}{' '}
+                    {new Date(p.creada_en).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  </p>
+                  <p className={p.estado === 'rechazada' ? 'text-red-300' : 'text-dorfin-faint'}>
+                    {p.estado === 'rechazada' ? `Error: ${p.ultimo_error ?? 'rechazada'}` : sincronizando ? 'enviando…' : 'esperando conexión'}
+                  </p>
+                </div>
+                {p.estado === 'rechazada' && (
+                  <div className="flex flex-col gap-1 shrink-0">
+                    <button className="text-dorfin-green" onClick={() => void reintentar(p.id_cliente)}>Reintentar</button>
+                    <button
+                      className="text-red-300"
+                      onClick={() => {
+                        if (window.confirm(`¿Descartar esta serie de ${p.nombre}? No se podrá recuperar.`)) void descartar(p.id_cliente)
+                      }}
+                    >Descartar</button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+          {!sinSesion && (
+            <button
+              onClick={() => void reintentar()}
+              disabled={sincronizando}
+              className="w-full flex items-center justify-center gap-1.5 rounded-xl border border-dorfin-border py-2 text-dorfin-text"
+            >
+              <RefreshCw size={13} className={sincronizando ? 'animate-spin' : ''} /> Reintentar ahora
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const ESTILO: Record<EstadoSerie, { icono: string; clase: string }> = {
+  sincronizada: { icono: '✓', clase: 'text-dorfin-green border-dorfin-green/30 bg-dorfin-green/5' },
+  pendiente:    { icono: '⏳', clase: 'text-yellow-300 border-yellow-300/30 bg-yellow-300/5' },
+  error:        { icono: '⚠', clase: 'text-red-300 border-red-400/40 bg-red-500/10' },
+}
+
+/** Estado de cada serie completada: «S1 ✓ sincronizada», «S2 ⏳ pendiente», «S3 ⚠ error». */
+export function EstadoSeries({ series }: { series: { serieNum: number; idCliente?: string }[] }) {
+  const pendientes = useColaStore((s) => s.pendientes)
+  const conId = series.filter((s) => s.idCliente)
+  if (conId.length === 0) return null
+  return (
+    <div className="flex flex-wrap gap-1.5 mt-2" aria-label="Estado de las series">
+      {conId.map((s) => {
+        const estado = estadoDeSerie(s.idCliente!, { pendientes })
+        const { icono, clase } = ESTILO[estado]
+        return (
+          <span key={s.serieNum} className={`text-[10px] font-medium px-2 py-0.5 rounded-full border ${clase}`}>
+            {`S${s.serieNum} ${icono} ${estado}`}
+          </span>
+        )
+      })}
+    </div>
+  )
+}
+

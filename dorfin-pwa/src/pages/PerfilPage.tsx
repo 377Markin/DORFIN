@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { User as UserIcon, LogOut, Dumbbell, Star, TrendingUp, Award, Settings, X, Check, Trash2, ChevronRight } from 'lucide-react'
 import { useStats, useLogout } from '@/lib/hooks'
+import { useColaStore } from '@/lib/sync'
 import { useAuthStore } from '@/lib/stores/authStore'
 import { Skeleton } from '@/components/shared'
 import { useMutation, useQueryClient, useQuery } from '@tanstack/react-query'
@@ -486,6 +487,13 @@ export default function PerfilPage() {
   const clearAuth = useAuthStore((s) => s.clearAuth)
   const { data: stats, isLoading } = useStats()
   const logout = useLogout()
+  const enCola = useColaStore((s) => s.pendientes.length)
+  const cerrarSesion = () => {
+    if (enCola > 0 && !window.confirm(
+      `Tienes ${enCola} ${enCola === 1 ? 'serie' : 'series'} sin sincronizar. Se enviarán cuando vuelvas a entrar. ¿Cerrar sesión?`,
+    )) return
+    logout.mutate()
+  }
   const navigate = useNavigate()
 
   const [showSettings, setShowSettings] = useState(false)
@@ -656,7 +664,7 @@ export default function PerfilPage() {
         ) : null}
 
         <button
-          onClick={() => logout.mutate()}
+          onClick={cerrarSesion}
           disabled={logout.isPending}
           className="btn-ghost w-full flex items-center justify-center gap-2 text-red-400 hover:text-red-300 hover:bg-red-400/5 border border-red-400/20 rounded-2xl py-4"
         >

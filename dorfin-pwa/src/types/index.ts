@@ -182,6 +182,8 @@ export interface ActiveSet {
   repeticiones: number
   rir: RIRLevel
   completada: boolean
+  /** id_cliente con el que se registró (cola local → servidor). */
+  idCliente?: string
 }
 
 export interface ActiveExercise {

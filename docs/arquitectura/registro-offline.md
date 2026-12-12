@@ -263,22 +263,28 @@ borrar desde la consola.
 - **Al completar una serie:** el descanso arranca al instante, con o sin red. Si se envió en
   menos de ~2 s: «¡Serie registrada! 💪», como hoy. Si no: «Serie guardada en el teléfono · se
   sincronizará sola». Nunca más «Error al guardar la serie» para un fallo de red.
-- **Indicador persistente** (cabecera de la pantalla del ejercicio y barra inferior), solo si
-  hay pendientes: «⏳ 3 series pendientes». Al tocarlo se abre una lista con ejercicio,
-  peso × reps, RIR, hora y estado («esperando conexión», «enviando…», «servidor despertando»), y
-  un botón «Reintentar ahora».
-- **Al sincronizar:** «✓ 3 series sincronizadas» y el indicador desaparece. Racha, estadísticas e
+- **Indicador persistente** (píldora fija arriba a la derecha, en todas las pantallas), solo si
+  hay series en la cola: «3 series pendientes». Al tocarlo se abre una lista con ejercicio,
+  peso × reps, RIR, fecha, hora y estado («esperando conexión» o «enviando…»), y un botón
+  «Reintentar ahora».
+- **Si ni el teléfono ni el servidor pueden guardarla** (IndexedDB falla y no hay red): «No se
+  pudo guardar la serie. Inténtalo de nuevo.» La serie no se marca como hecha. Si IndexedDB
+  falla pero hay red, se envía directamente.
+- **Al sincronizar:** «✓ 3 series sincronizadas» (solo para las que tardaron más de 2 s) y el
+  indicador desaparece. Racha, estadísticas e
   historial se refrescan.
 - **Rechazada (4xx):** indicador en rojo, «1 serie no se pudo guardar», con el motivo. Opciones:
   «Reintentar» o «Descartar», con confirmación. Nunca se descarta sola.
-- **Sesión caducada con pendientes:** «Inicia sesión para sincronizar 2 series». La cola se
+- **Sesión caducada con pendientes:** la lista muestra «Inicia sesión para sincronizarlas». La cola se
   conserva (cerrar sesión ya solo borra credenciales) y solo se envía cuando entra el mismo
   `usuario_id`.
 - **Cerrar sesión con pendientes:** confirmación: «Tienes 2 series sin sincronizar. Se enviarán
   cuando vuelvas a entrar.»
-- En la pantalla del ejercicio, cada serie pendiente lleva un icono de nube tachada hasta
-  sincronizarse. «La última vez» tiene en cuenta también las pendientes, para que el peso
-  sugerido no retroceda.
+- En la pantalla del ejercicio, bajo el título, cada serie completada muestra su estado:
+  «S1 ✓ sincronizada», «S2 ⏳ pendiente» o «S3 ⚠ error». El botón ya no se queda con el spinner:
+  guardar en el teléfono tarda milisegundos.
+- El peso y las repeticiones sugeridos al abrir un ejercicio tienen en cuenta su última serie aún
+  en cola, para que no retrocedan. (La tarjeta «La última vez» sigue mostrando la del servidor.)
 
 ## 6. Riesgos
 
