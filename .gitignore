@@ -69,3 +69,11 @@ dorfin-pwa/coverage/
 .env.local.backup
 __pycache__/
 *.pyc
+
+# ── Variables de entorno y sus copias: NUNCA subir ────────────
+# Cubre .env.backup, .env.local, .env.production, etc. Solo se permite la plantilla.
+.env.*
+!.env.example
+*.env
+*.backup
+*.bak

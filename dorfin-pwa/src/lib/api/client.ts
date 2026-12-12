@@ -1,4 +1,5 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios'
+import { useAuthStore } from '@/lib/stores/authStore'
 
 const BASE_URL = (import.meta as any).env?.VITE_API_URL || 'http://localhost:8000'
 
@@ -8,86 +9,103 @@ export const apiClient = axios.create({
   timeout: 15000,
 })
 
-// ── Claves de localStorage que pertenecen a auth ──────────────
-// SOLO estas se borran al cerrar sesión por expiración.
-// Las claves de datos del usuario (historial, medidas, rutinas)
-// NO se tocan — son datos del usuario, no credenciales de sesión.
-const AUTH_KEYS = ['access_token', 'refresh_token', 'dorfin-auth'] as const
+type RetriableConfig = InternalAxiosRequestConfig & { _retry?: boolean; _skipAuthRefresh?: boolean }
 
-function clearAuthStorage() {
-  AUTH_KEYS.forEach((key) => localStorage.removeItem(key))
+// Endpoints en los que un 401 significa "credenciales incorrectas", no "token vencido".
+// Nunca deben disparar una renovación ni una redirección.
+const AUTH_ENDPOINTS = ['/auth/login', '/auth/register', '/auth/refresh', '/auth/google', '/auth/apple',
+  '/auth/check-email', '/auth/solicitar-reset', '/auth/confirmar-reset']
+
+const isAuthEndpoint = (url?: string) => !!url && AUTH_ENDPOINTS.some((p) => url.endsWith(p))
+
+/**
+ * Cierra la sesión por credencial caducada. Solo borra credenciales:
+ * historial, rutinas y medidas (otras claves de localStorage) se conservan.
+ * Al poner isAuthenticated=false, ProtectedRoute lleva a /auth sin recargar la página.
+ */
+export function expireSession() {
+  useAuthStore.getState().clearAuth()
 }
 
 // ── Request interceptor: adjuntar access token ────────────────
 apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   const token = localStorage.getItem('access_token')
-  if (token && config.headers) {
+  if (token && config.headers && !config.headers.Authorization) {
     config.headers.Authorization = `Bearer ${token}`
   }
   return config
 })
 
-// ── Response interceptor: manejar 401 + refresco de token ─────
-let isRefreshing = false
-let failedQueue: Array<{ resolve: (v: string) => void; reject: (e: unknown) => void }> = []
+// ── Renovación de sesión (una sola a la vez) ──────────────────
+let refreshInFlight: Promise<string> | null = null
 
-const processQueue = (error: unknown, token: string | null = null) => {
-  failedQueue.forEach((prom) => {
-    if (error) prom.reject(error)
-    else prom.resolve(token!)
-  })
-  failedQueue = []
+/** true solo si el servidor rechazó la credencial de renovación. */
+export const isCredentialRejected = (err: unknown) => {
+  const status = (err as AxiosError)?.response?.status
+  return status === 401 || status === 403
 }
 
+export function refreshSession(): Promise<string> {
+  if (refreshInFlight) return refreshInFlight
+
+  const refreshToken = localStorage.getItem('refresh_token')
+  if (!refreshToken) {
+    const err = Object.assign(new Error('Sin refresh token'), { response: { status: 401 } })
+    return Promise.reject(err)
+  }
+
+  refreshInFlight = apiClient
+    .post('/auth/refresh', { refresh_token: refreshToken }, {
+      _skipAuthRefresh: true,
+      timeout: 20000,
+    } as RetriableConfig)
+    .then(({ data }) => {
+      // Si mientras tanto se cerró sesión (o cambió de cuenta), la respuesta llega tarde:
+      // se descarta para no volver a iniciar la sesión.
+      if (localStorage.getItem('refresh_token') !== refreshToken || !useAuthStore.getState().isAuthenticated) {
+        throw new Error('Sesión cerrada durante la renovación')
+      }
+      const { user, access_token, refresh_token } = data
+      useAuthStore.getState().setAuth(user, access_token, refresh_token)
+      return access_token as string
+    })
+    .finally(() => {
+      refreshInFlight = null
+    })
+
+  return refreshInFlight
+}
+
+// ── Response interceptor: 401 → renovar y reintentar ──────────
 apiClient.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {
-    const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean }
+    const originalRequest = error.config as RetriableConfig | undefined
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
-      if (isRefreshing) {
-        return new Promise((resolve, reject) => {
-          failedQueue.push({ resolve, reject })
-        }).then((token) => {
-          originalRequest.headers.Authorization = `Bearer ${token}`
-          return apiClient(originalRequest)
-        })
-      }
-
-      originalRequest._retry = true
-      isRefreshing = true
-
-      const refreshToken = localStorage.getItem('refresh_token')
-      if (!refreshToken) {
-        isRefreshing = false
-        // Sin refresh token: limpiar solo auth, preservar datos del usuario
-        clearAuthStorage()
-        window.location.href = '/auth'
-        return Promise.reject(error)
-      }
-
-      try {
-        const { data } = await axios.post(`${BASE_URL}/auth/refresh`, {
-          refresh_token: refreshToken,
-        })
-        const newToken = data.access_token
-        localStorage.setItem('access_token', newToken)
-        localStorage.setItem('refresh_token', data.refresh_token)
-        apiClient.defaults.headers.common.Authorization = `Bearer ${newToken}`
-        processQueue(null, newToken)
-        return apiClient(originalRequest)
-      } catch (refreshError) {
-        processQueue(refreshError, null)
-        // Refresh falló (token expirado/inválido): limpiar solo auth, preservar datos
-        clearAuthStorage()
-        window.location.href = '/auth'
-        return Promise.reject(refreshError)
-      } finally {
-        isRefreshing = false
-      }
+    if (
+      error.response?.status !== 401 ||
+      !originalRequest ||
+      originalRequest._retry ||
+      originalRequest._skipAuthRefresh ||
+      isAuthEndpoint(originalRequest.url)
+    ) {
+      return Promise.reject(error)
     }
 
-    return Promise.reject(error)
+    originalRequest._retry = true
+
+    let newToken: string
+    try {
+      newToken = await refreshSession()
+    } catch (refreshError) {
+      // Solo se cierra la sesión si el servidor dijo que la credencial ya no vale.
+      // Sin red, timeout, 5xx o 429: se conservan los tokens y se reintenta más tarde.
+      if (isCredentialRejected(refreshError)) expireSession()
+      return Promise.reject(refreshError)
+    }
+
+    originalRequest.headers.Authorization = `Bearer ${newToken}`
+    return apiClient(originalRequest)
   }
 )
 
