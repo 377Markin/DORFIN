@@ -2,11 +2,14 @@ import { useState, useEffect, useRef } from 'react'
 import { useParams, useLocation, useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { ChevronLeft, Check, Clock, ChevronUp, ChevronDown, Zap, SkipForward } from 'lucide-react'
-import { useUltimoLog, useCreateLog, useExercise } from '@/lib/hooks'
+import { useUltimoLog, useExercise } from '@/lib/hooks'
 import { useQuery } from '@tanstack/react-query'
 import { trainingLogsApi } from '@/lib/api'
 import { useWorkoutStore } from '@/lib/stores/workoutStore'
 import { Skeleton } from '@/components/shared'
+import { EstadoSeries, AVISO_MS } from '@/components/shared/SeriesPendientes'
+import { registrarSerie, estadoDeSerie, useColaStore } from '@/lib/sync'
+import toast from 'react-hot-toast'
 import type { Exercise, RIRLevel } from '@/types'
 
 const RIR_OPTIONS = [
@@ -128,7 +131,7 @@ export default function EjercicioPage() {
 
   const { data: ultimoLog, isLoading: loadingLog } = useUltimoLog(exercise?.id ?? null)
   const rirObjetivo: number[] = location.state?.rir_objetivo ?? []
-  const createLog = useCreateLog()
+  const [guardando, setGuardando] = useState(false)
 
   const { activeExercise, startExercise, updateSet, completeSet, restTimerActive, restSecondsLeft, setRestTimer, stopRestTimer } = useWorkoutStore()
 
@@ -175,11 +178,17 @@ export default function EjercicioPage() {
     if (exercise && ultimoLog !== undefined && ultimoLogNombre !== undefined && !initialized.current) {
       initialized.current = true
       stopRestTimer()
-      // Usa el log más reciente entre ultimoLog (por ID) y ultimoLogNombre (por nombre entre todos los días)
-      const defaultPeso = ultimoLogNombre
+      // Usa el log más reciente entre ultimoLog (por ID) y ultimoLogNombre (por nombre entre todos los días).
+      // Si hay una serie de este ejercicio aún en la cola del teléfono, es más reciente que ambos.
+      const enCola = useColaStore.getState().pendientes.filter((p) => p.cuerpo.ejercicio_id === exercise.id).slice(-1)[0]
+      const defaultPeso = enCola
+        ? parseFloat(String(enCola.cuerpo.anotaciones)) || 0
+        : ultimoLogNombre
         ? ultimoLogNombre.peso
         : (ultimoLog?.anotaciones ? parseFloat(String(ultimoLog.anotaciones)) : 0)
-      const defaultReps = ultimoLogNombre
+      const defaultReps = enCola
+        ? parseInt(enCola.cuerpo.repeticiones) || 10
+        : ultimoLogNombre
         ? ultimoLogNombre.repeticiones
         : (ultimoLog ? parseInt(String(ultimoLog.repeticiones)) || 10 : 10)
       startExercise(exercise, TOTAL_SERIES, defaultPeso, defaultReps, rirObjetivo)
@@ -222,23 +231,37 @@ export default function EjercicioPage() {
     setPhase('workout')
   }
 
+  // La serie se guarda primero en el teléfono (cola en IndexedDB) y se envía en segundo plano:
+  // el descanso arranca y se pasa a la siguiente aunque el servidor esté dormido o no haya red.
   const handleCompleteSet = async () => {
-    if (!currentSet || !exercise) return
-    completeSet(currentSerie)
-    await createLog.mutateAsync({
-      ejercicio_id: exercise.id,
-      series: 1,
-      repeticiones: String(currentSet.repeticiones),
-      rir: currentSet.rir,
-      descanso: `${DESCANSO}s`,
-      anotaciones: String(currentSet.peso),
-    })
-    if (currentSerie < TOTAL_SERIES) {
-      setRestTimer(DESCANSO)
-      setTimeout(() => setCurrentSerie((s) => s + 1), 100)
-    } else {
-      setRestTimer(DESCANSO)
+    if (!currentSet || !exercise || guardando) return
+    setGuardando(true)
+    let idCliente: string
+    try {
+      ;({ id_cliente: idCliente } = await registrarSerie(exercise.nombre, {
+        ejercicio_id: exercise.id,
+        series: 1,
+        repeticiones: String(currentSet.repeticiones),
+        rir: currentSet.rir,
+        descanso: `${DESCANSO}s`,
+        anotaciones: String(currentSet.peso),
+      }))
+    } catch {
+      // Ni el teléfono ni el servidor pudieron guardarla: no se marca como hecha.
+      toast.error('No se pudo guardar la serie. Inténtalo de nuevo.')
+      return
+    } finally {
+      setGuardando(false)
     }
+    completeSet(currentSerie, idCliente)
+    setRestTimer(DESCANSO)
+    if (currentSerie < TOTAL_SERIES) setTimeout(() => setCurrentSerie((s) => s + 1), 100)
+
+    // Aviso: si el servidor confirma enseguida, como antes; si no, queda guardada en el teléfono.
+    setTimeout(() => {
+      if (estadoDeSerie(idCliente, useColaStore.getState()) === 'sincronizada') toast.success('¡Serie registrada! 💪')
+      else toast('Serie guardada en el teléfono · se sincronizará sola', { icon: '📱' })
+    }, AVISO_MS)
   }
 
   if (!exercise) {
@@ -272,6 +295,8 @@ export default function EjercicioPage() {
             {phase === 'warmup' ? '🔥 Aproximación' : '💪 Series efectivas'}
           </span>
         </div>
+
+        {phase === 'workout' && activeExercise && <EstadoSeries series={activeExercise.sets} />}
 
         {phase === 'workout' && (
           <div className="flex gap-2 mt-2">
@@ -457,9 +482,9 @@ export default function EjercicioPage() {
 
         {/* Botón completar serie efectiva */}
         {phase === 'workout' && !allDone && (
-          <motion.button whileTap={{ scale: 0.97 }} onClick={handleCompleteSet} disabled={createLog.isPending}
+          <motion.button whileTap={{ scale: 0.97 }} onClick={handleCompleteSet} disabled={guardando}
             className="btn-primary w-full flex items-center justify-center gap-3 !py-5 !text-lg">
-            {createLog.isPending
+            {guardando
               ? <span className="w-5 h-5 border-2 border-dorfin-bg/40 border-t-dorfin-bg rounded-full animate-spin" />
               : <><Check size={22} strokeWidth={3} /> Completar serie</>
             }

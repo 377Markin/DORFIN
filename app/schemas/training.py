@@ -1,5 +1,6 @@
 from pydantic import BaseModel
 from typing import Optional, List
+from uuid import UUID
 
 
 class TrainingLogCreate(BaseModel):
@@ -10,6 +11,8 @@ class TrainingLogCreate(BaseModel):
     descanso: str
     fecha: Optional[str] = None
     anotaciones: Optional[str] = "Sin anotaciones"
+    # UUID generado en el teléfono; el mismo en todos los reintentos de una serie.
+    id_cliente: Optional[UUID] = None
 
 
 class TrainingLogResponse(BaseModel):
@@ -23,6 +26,7 @@ class TrainingLogResponse(BaseModel):
     fecha: Optional[str] = None
     anotaciones: Optional[str] = None
     fecha_creacion: Optional[str] = None
+    id_cliente: Optional[str] = None
 
     class Config:
         from_attributes = True

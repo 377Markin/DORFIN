@@ -65,3 +65,6 @@ Solo anotados; no corregirlos sin que se pida.
 - `npm run lint` existe, pero no hay configuración de ESLint en el repo (por eso no está en CI).
 - `frontback/` (prototipo HTML estático antiguo) y `test_db.py` (script manual en la raíz, fuera de la suite de pruebas) son restos sin uso.
 - No hay migraciones de BD (sin Alembic): `create_all` solo crea tablas nuevas.
+- El historial de grasa corporal (`dorfin-grasa-u{id}-historial` en `localStorage`) solo vive en el teléfono: no se envía al backend y iOS puede borrarlo.
+- `TrainingLog` (y otros modelos vía `BaseModel`) guarda fechas como texto `YYYY-MM-DD` en columnas `Date`: PostgreSQL las convierte, SQLite no (las pruebas de `/training-logs` usan un adaptador, ver `tests/test_registro_offline.py`).
+- El `venv/` local es Python 3.14 sin dependencias instaladas; para las pruebas hace falta un entorno 3.11 con `requirements-dev.txt`.

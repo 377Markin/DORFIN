@@ -7,6 +7,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { BottomNav } from '@/components/shared/BottomNav'
 import { ProtectedRoute } from '@/components/shared'
 import ConsentModal from '@/components/ConsentModal'
+import { SincronizadorSeries, IndicadorPendientes } from '@/components/shared/SeriesPendientes'
 import { useConsentStore } from '@/lib/stores/consentStore'
 import { useAuthStore } from '@/lib/stores/authStore'
 
@@ -66,6 +67,10 @@ function AppLayout() {
 
       {/* BottomNav — no en /auth ni en páginas legales públicas */}
       {!isAuth && !isPublicLegal && <BottomNav />}
+
+      {/* Series guardadas en el teléfono pendientes de llegar al servidor */}
+      <SincronizadorSeries />
+      <IndicadorPendientes />
 
       {/* Modal de consentimiento legal obligatorio */}
       {showConsent && <ConsentModal />}

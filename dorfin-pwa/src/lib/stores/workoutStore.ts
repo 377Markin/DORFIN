@@ -9,7 +9,7 @@ interface WorkoutState {
 
   startExercise: (ejercicio: Exercise, totalSeries: number, defaultPeso?: number, defaultReps?: number, rirObjetivo?: number[]) => void
   updateSet: (serieNum: number, updates: Partial<ActiveSet>) => void
-  completeSet: (serieNum: number) => void
+  completeSet: (serieNum: number, idCliente?: string) => void
   resetWorkout: () => void
   setRestTimer: (seconds: number) => void
   tickRestTimer: () => void
@@ -60,14 +60,14 @@ export const useWorkoutStore = create<WorkoutState>()((set, get) => ({
     })
   },
 
-  completeSet: (serieNum) => {
+  completeSet: (serieNum, idCliente) => {
     const { activeExercise } = get()
     if (!activeExercise) return
     set({
       activeExercise: {
         ...activeExercise,
         sets: activeExercise.sets.map((s) =>
-          s.serieNum === serieNum ? { ...s, completada: true } : s
+          s.serieNum === serieNum ? { ...s, completada: true, idCliente: idCliente ?? s.idCliente } : s
         ),
       },
     })

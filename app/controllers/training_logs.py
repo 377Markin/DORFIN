@@ -1,6 +1,7 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from datetime import datetime, date, timedelta
 from typing import List
 
@@ -57,12 +58,32 @@ def list_logs(
     return [log.to_dict() for log in logs]
 
 
+def _log_por_id_cliente(db: Session, usuario_id: int, id_cliente: str) -> 'TrainingLog | None':
+    # Siempre filtrado por usuario: un id_cliente de otra persona nunca devuelve su serie.
+    return (
+        db.query(TrainingLog)
+        .filter(TrainingLog.usuario_id == usuario_id, TrainingLog.id_cliente == id_cliente)
+        .first()
+    )
+
+
 @router.post("/", response_model=TrainingLogResponse, status_code=201)
 def create_log(
     body: TrainingLogCreate,
+    response: Response,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    id_cliente = str(body.id_cliente) if body.id_cliente else None
+
+    # Reintento de una serie ya guardada (p. ej. el primer envío agotó el timeout del
+    # teléfono pero llegó a guardarse): se devuelve la existente con 200.
+    if id_cliente:
+        existente = _log_por_id_cliente(db, current_user.id, id_cliente)
+        if existente:
+            response.status_code = 200
+            return existente.to_dict()
+
     nombre_guardado = _get_nombre_ejercicio(db, body.ejercicio_id)
 
     log = TrainingLog(
@@ -75,9 +96,19 @@ def create_log(
         fecha=body.fecha,
         anotaciones=body.anotaciones or "0",
         nombre_ejercicio=nombre_guardado,
+        id_cliente=id_cliente,
     )
     db.add(log)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Dos envíos de la misma serie a la vez: el índice único rechaza el segundo.
+        db.rollback()
+        existente = _log_por_id_cliente(db, current_user.id, id_cliente) if id_cliente else None
+        if not existente:
+            raise
+        response.status_code = 200
+        return existente.to_dict()
     db.refresh(log)
     return log.to_dict()
 
