@@ -109,3 +109,21 @@ describe('Descartar lo rechazado de la cola', () => {
     expect(await db.series_pendientes.get(SERIE.id_cliente)).toBeDefined()
   })
 })
+
+describe('Si descartar falla (IndexedDB), se avisa', () => {
+  it('serie', async () => {
+    vi.spyOn(db.series_pendientes, 'delete').mockRejectedValueOnce(new Error('IndexedDB no disponible'))
+    const [descartarSerie] = await abrirLista()
+    fireEvent.click(descartarSerie)
+    await pulsarEnAviso('Descartar serie')
+    expect(await screen.findByText('No se pudo descartar')).toBeInTheDocument()
+  })
+
+  it('día', async () => {
+    vi.spyOn(db.completados_pendientes, 'delete').mockRejectedValueOnce(new Error('IndexedDB no disponible'))
+    const [, descartarDia] = await abrirLista()
+    fireEvent.click(descartarDia)
+    await pulsarEnAviso('Descartar día')
+    expect(await screen.findByText('No se pudo descartar')).toBeInTheDocument()
+  })
+})

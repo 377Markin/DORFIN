@@ -154,3 +154,23 @@ describe('Si la red se cae con el aviso abierto, no se llama a la API', () => {
     expect(borrarEjercicio).not.toHaveBeenCalled()
   })
 })
+
+describe('Si el borrado falla después de confirmar, se avisa', () => {
+  it('rutina', async () => {
+    borrarRutina.mockRejectedValueOnce(new Error('HTTP 500'))
+    abrir('/rutinas')
+    await screen.findByText('Pierna')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Borrar rutina' })[1])
+    await pulsarEnAviso('Borrar rutina')
+    expect(await screen.findByText('No se pudo borrar la rutina')).toBeInTheDocument()
+  })
+
+  it('ejercicio', async () => {
+    borrarEjercicio.mockRejectedValueOnce(new Error('HTTP 500'))
+    abrir('/rutinas/1')
+    await screen.findByText('Remo')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Borrar ejercicio' })[1])
+    await pulsarEnAviso('Quitar ejercicio')
+    expect(await screen.findByText('No se pudo quitar el ejercicio')).toBeInTheDocument()
+  })
+})
