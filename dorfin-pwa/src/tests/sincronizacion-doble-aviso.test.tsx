@@ -10,7 +10,7 @@
  * ni datos reales.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import type { InternalAxiosRequestConfig, AxiosResponse } from 'axios'
+import { AxiosError, type InternalAxiosRequestConfig, type AxiosResponse } from 'axios'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, cleanup, act } from '@testing-library/react'
 import toast from 'react-hot-toast'
@@ -23,6 +23,8 @@ import { SincronizadorSeries } from '@/components/shared/SeriesPendientes'
 let posts: CuerpoSerie[]
 /** Si está, el POST espera a que se resuelva (para solapar llamadas de forma determinista). */
 let retenerPost: Promise<void> | null
+/** Si está, el servidor rechaza la credencial de cada POST con este código. */
+let rechazarCredencial: number | null
 
 const ok = (config: InternalAxiosRequestConfig, data: unknown, status = 201): Promise<AxiosResponse> =>
   Promise.resolve({ data, status, statusText: 'OK', headers: {}, config })
@@ -47,10 +49,15 @@ beforeEach(async () => {
   useColaStore.setState({ pendientes: [], completados: [], sincronizadas: [], requiereSesion: false, sincronizando: false })
   posts = []
   retenerPost = null
+  rechazarCredencial = null
   apiClient.defaults.adapter = async (config) => {
     if (config.method === 'post' && config.url === '/training-logs/') {
       const cuerpo = JSON.parse(config.data) as CuerpoSerie
       posts.push(cuerpo)
+      if (rechazarCredencial) {
+        const status = rechazarCredencial
+        throw new AxiosError('HTTP ' + status, String(status), config, {}, { data: {}, status, statusText: '', headers: {}, config })
+      }
       if (retenerPost) await retenerPost
       return ok(config, { ...cuerpo, id: posts.length, usuario_id: 7 })
     }
@@ -114,6 +121,23 @@ describe('Dos sincronizaciones a la vez', () => {
     expect(posts.map((p) => p.id_cliente)).toEqual(['id-ficticio-3', 'id-ficticio-4'])
     expect(avisos.flat().sort()).toEqual(['id-ficticio-3', 'id-ficticio-4'])
     expect(await db.series_pendientes.count()).toBe(0)
+  })
+})
+
+describe('Sesión caducada', () => {
+  it('dos disparadores a la vez dan una sola pasada (no se reintenta con la credencial rechazada)', async () => {
+    // 403: el servidor rechaza la credencial (detenida = 'sesion') sin pasar por la renovación,
+    // que con un 401 cerraría la sesión y ocultaría la segunda pasada.
+    rechazarCredencial = 403
+    await db.series_pendientes.add(serie('id-ficticio-7'))
+
+    const [a, b] = await Promise.all([sincronizarAhora(), sincronizarAhora()])
+
+    expect(posts.map((p) => p.id_cliente)).toEqual(['id-ficticio-7'])
+    expect(a?.detenida).toBe('sesion')
+    expect(b?.detenida).toBe('sesion')
+    expect(useColaStore.getState().requiereSesion).toBe(true)
+    expect((await db.series_pendientes.get('id-ficticio-7'))?.intentos).toBe(1)
   })
 })
 
