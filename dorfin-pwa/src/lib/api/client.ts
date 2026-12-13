@@ -77,6 +77,26 @@ apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   return config
 })
 
+// ── Request interceptor: zona horaria del teléfono ────────────
+// El servidor corre en UTC: con esta cabecera calcula «hoy» y «esta semana» como el usuario
+// (docs/arquitectura/zona-horaria.md). Sin zona conocida no se envía y el servidor usa
+// America/Bogota. warmUpApi usa fetch directamente: sigue siendo una petición simple.
+export const CABECERA_ZONA_HORARIA = 'X-Zona-Horaria'
+
+export function zonaHorariaDelTelefono(): string | undefined {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined
+  } catch {
+    return undefined
+  }
+}
+
+apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
+  const zona = zonaHorariaDelTelefono()
+  if (zona && config.headers) config.headers.set(CABECERA_ZONA_HORARIA, zona)
+  return config
+})
+
 // ── Renovación de sesión (una sola a la vez) ──────────────────
 let refreshInFlight: Promise<string> | null = null
 

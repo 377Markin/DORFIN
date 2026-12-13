@@ -9,6 +9,7 @@ from config import Base, engine
 
 from app.models import rutina_ejercicio  # noqa: F401
 from app.controllers.auth import router as auth_router
+from app.utils.zona_horaria import CABECERA as ZONA_HORARIA_CABECERA
 from app.controllers.training_logs import router as logs_router
 from app.controllers.routines import router as routines_router
 from app.controllers.mesociclos import router as mesos_router
@@ -50,12 +51,15 @@ origins = os.getenv(
     "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173"
 ).split(",")
 
+# Cabeceras que envía la PWA, de forma explícita. X-Zona-Horaria: zona IANA del teléfono para
+# calcular «hoy» (docs/arquitectura/zona-horaria.md). Accept y similares no hacen falta: el
+# navegador no pregunta por ellas.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_credentials=True,
     allow_methods=["*"],
-    allow_headers=["*"],
+    allow_headers=["Authorization", "Content-Type", ZONA_HORARIA_CABECERA],
 )
 
 # ── Routers ───────────────────────────────────────────────────

@@ -8,6 +8,7 @@ import type { LoginRequest, RegisterRequest, TrainingLogCreate, EntradaHistorial
 import type { ResultadoGrasa } from '@/lib/bodyfat'
 import { borrarCacheUsuario } from '@/lib/cacheConsultas'
 import { invalidarPrecarga } from '@/lib/precarga'
+import { fechaLocal } from '@/lib/sync/cola'
 
 /**
  * Cierra la sesión en el teléfono: credenciales, memoria y la caché guardada del usuario.
@@ -331,7 +332,7 @@ export function useGrasaCorporal() {
       }
 
       const entrada: EntradaHistorial = {
-        fecha:   new Date().toISOString().split('T')[0],
+        fecha:   fechaLocal(),  // del teléfono: toISOString() da la de UTC (de noche, mañana)
         peso,
 
         // Resultado del cálculo
