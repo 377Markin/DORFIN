@@ -128,8 +128,9 @@ export interface MesocicloCreate {
 
 // ── Stats ─────────────────────────────────────────────────────
 export interface WeeklyVolume {
-  semana: string
-  volumen: number
+  semana: string     // lunes de la semana, «7 dic»
+  volumen: number    // Σ peso × repeticiones
+  en_curso?: boolean // la semana actual (a medias)
 }
 
 export interface PersonalRecord {

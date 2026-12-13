@@ -34,6 +34,66 @@ def _get_nombre_ejercicio(db: Session, ejercicio_id: int, log: 'TrainingLog | No
     return f"Ejercicio {ejercicio_id}"
 
 
+MESES_CORTOS = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+SEMANAS_COMPLETAS = 4
+
+
+def _numeros(texto) -> 'list[float]':
+    """Los números de «10,8,6» (uno por serie); lo que no sea un número se ignora."""
+    valores = []
+    for parte in str(texto or "").split(","):
+        try:
+            valores.append(float(parte.strip()))
+        except ValueError:
+            pass
+    return valores
+
+
+def volumen_registro(log: TrainingLog) -> float:
+    """Peso × repeticiones (docs/arquitectura/perfil.md, 9.1). Varias repeticiones separadas por
+    comas se suman (una por serie); una sola se multiplica por las series. El descanso
+    (ejercicio_id 0) no cuenta."""
+    if log.ejercicio_id == 0:
+        return 0.0
+    reps = _numeros(log.repeticiones)
+    if not reps:
+        return 0.0
+    total_reps = sum(reps) if len(reps) > 1 else reps[0] * max(log.series or 1, 1)
+    return _parse_peso(log.anotaciones) * total_reps
+
+
+def _fecha_de(log: TrainingLog) -> 'date | None':
+    if not log.fecha:
+        return None
+    if isinstance(log.fecha, date):
+        return log.fecha
+    try:
+        return date.fromisoformat(str(log.fecha)[:10])
+    except ValueError:
+        return None
+
+
+def semanas_de_volumen(logs, hoy: date) -> 'list[WeeklyVolume]':
+    """Las 4 semanas completas anteriores y la actual, de lunes a domingo en la zona del
+    usuario (hoy ya viene en esa zona), en orden y con las vacías a 0
+    (docs/arquitectura/perfil.md, 9.2). Etiqueta: el lunes, «7 dic»."""
+    lunes_actual = hoy - timedelta(days=hoy.weekday())
+    lunes = [lunes_actual - timedelta(weeks=k) for k in range(SEMANAS_COMPLETAS, -1, -1)]
+    volumen = {l: 0.0 for l in lunes}
+    for log in logs:
+        f = _fecha_de(log)
+        if f is None:
+            continue
+        semana = f - timedelta(days=f.weekday())
+        if semana in volumen:
+            volumen[semana] += volumen_registro(log)
+    return [
+        WeeklyVolume(semana=f"{l.day} {MESES_CORTOS[l.month - 1]}", volumen=round(volumen[l], 1),
+                     en_curso=(l == lunes_actual))
+        for l in lunes
+    ]
+
+
 def _parse_peso(anotaciones) -> float:
     try:
         return float(str(anotaciones).strip())
@@ -177,10 +237,7 @@ def get_stats(
 
     entrenos_mes = len({str(log.fecha) for log in month_logs})
 
-    kg_totales = 0.0
-    for log in month_logs:
-        peso = _parse_peso(log.anotaciones)
-        kg_totales += peso
+    kg_totales = sum(volumen_registro(log) for log in month_logs)
 
     # PRs agrupados por nombre normalizado — evita duplicados entre rutinas
     exercise_best: dict = {}
@@ -225,30 +282,7 @@ def get_stats(
         if data["fecha"] and data["fecha"] >= str(start_of_month):
             prs_nuevos += 1
 
-    weekly: dict = {}
-    for log in all_logs:
-        if not log.fecha:
-            continue
-        try:
-            log_date = log.fecha if isinstance(log.fecha, date) else date.fromisoformat(str(log.fecha))
-            week_start = log_date - timedelta(days=log_date.weekday())
-            weeks_ago = (today - week_start).days // 7
-            if weeks_ago > 3:
-                continue
-            # Semana del mes (1-4) basada en el día del mes
-            semana_del_mes = (log_date.day - 1) // 7 + 1
-            label = f"S{semana_del_mes}"
-            if label not in weekly:
-                weekly[label] = 0.0
-            peso = _parse_peso(log.anotaciones)
-            weekly[label] += peso
-        except Exception:
-            pass
-
-    volumen_semanal = [
-        WeeklyVolume(semana=k, volumen=round(v, 1))
-        for k, v in sorted(weekly.items())
-    ]
+    volumen_semanal = semanas_de_volumen(all_logs, today)
 
     return UserStatsResponse(
         entrenos_mes=entrenos_mes,

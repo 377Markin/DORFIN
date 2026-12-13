@@ -276,3 +276,279 @@ Límites que quedan (anteriores a este cambio, no corregidos):
 - **Orden de despliegue**: la PWA nueva usa `PUT` y la API vieja solo tiene `POST`, y al
   revés pasa lo mismo. Hasta que Render publique, subir una foto da «Error al subir la foto»;
   no se pierde nada.
+
+**Publicado (12-12-2026, hora de Colombia).** PR #13 fusionado a las 22:14 y PR #14 a las
+22:22, ambos con commit de fusión y sin borrar la rama. Vercel publicó cada uno en ~1 min.
+Render: `PUT /auth/me/foto` sin sesión dio 405 a las 22:23:26 y **403 a las 22:23:56**, así
+que ese backend ya era el de `d3ebc85`, que incluye el del PR #13. `/`, `/auth`, `/rutinas`,
+`/rutinas/1` y `/perfil` devuelven 200 con HTML al recargar.
+
+---
+
+## 9. Diseño del PR 3: estadísticas y grasa corporal en el servidor
+
+Estado: **aprobado el 12-12-2026 con las decisiones de la sección 10.** 9.3 cambia el esquema (una tabla nueva).
+Ramas: `fix/volumen-semanas` (9.1 y 9.2, sin cambios de esquema) y otra para 9.3
+(sección 10).
+
+### 9.1 «KG totales» = volumen real
+
+Hoy `get_stats` suma solo el peso de cada registro (1.2). Propuesta:
+
+- Volumen de un registro = **peso × repeticiones**. Si `repeticiones` trae varios valores
+  separados por comas (`"10,8,6"`, una serie cada uno), se suman. Si trae uno solo, se
+  multiplica por `max(series, 1)`.
+- La PWA actual registra siempre `series = 1` con un único valor (`EjercicioPage.tsx:257`).
+  Puede haber registros antiguos con otra forma. **Antes de implementar**, esta consulta de
+  solo lectura en Neon dice si los hay, y así sabemos si la regla de `series` importa:
+
+  ```sql
+  SELECT series, (repeticiones LIKE '%,%') AS varias, count(*)
+  FROM training_logs WHERE ejercicio_id <> 0
+  GROUP BY 1, 2 ORDER BY 1, 2;
+  ```
+- Los registros de descanso (`ejercicio_id = 0`) y los de peso 0 aportan 0.
+- `kg_totales_mes` mantiene su nombre y su tipo: cambia el valor, no la forma. Los récords y
+  «PRs nuevos» no cambian.
+
+### 9.2 Gráfica semanal por semanas reales
+
+- Semanas de **lunes a domingo** en la zona del usuario (`hoy_usuario`). Se devuelven las
+  **4 anteriores + la actual**, en orden cronológico y **también las semanas sin entrenar**
+  (volumen 0).
+- Etiqueta = el lunes de esa semana, en corto y en español (`"1 dic"`, `"8 dic"`). La actual
+  lleva además `en_curso: true` (campo nuevo y opcional, así un cliente viejo lo ignora).
+- El % de cambio compara **la última semana completa con la anterior**: una semana a medias
+  siempre parecería una bajada. Si la anterior es 0, no se muestra %.
+- Misma forma de respuesta (`{semana, volumen}` + un campo opcional), así que no hace falta
+  subir `VERSION_CACHE`. Una copia guardada de `stats` muestra las etiquetas viejas hasta que
+  la app vuelve a pedirla.
+
+### 9.3 Grasa corporal en el servidor
+
+#### Tabla nueva `mediciones_grasa`
+
+Es una tabla **nueva**: no se modifica ninguna tabla existente ni se toca ningún dato.
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `SERIAL PRIMARY KEY` | |
+| `usuario_id` | `INTEGER NOT NULL` | índice |
+| `id_cliente` | `VARCHAR(36) NOT NULL` | id que pone el teléfono; único por usuario (`usuario_id, id_cliente`) |
+| `fecha` | `VARCHAR(10)` | `YYYY-MM-DD` del teléfono, o `NULL` si la entrada vieja no tenía una válida |
+| `fecha_original` | `VARCHAR` | lo que había en el teléfono tal cual, para no perder nada |
+| `peso`, `grasa`, `margen_error`, `confianza` | `DOUBLE PRECISION` | `grasa NOT NULL` |
+| `categoria` | `VARCHAR` | |
+| `masa_muscular`, `masa_grasa`, `masa_libre_grasa` | `DOUBLE PRECISION` | `masa_muscular` es una estimación (como hoy) |
+| `medidas` | `JSON` | todas las medidas del formulario, `{clave: número}` |
+| `fecha_creacion` | `VARCHAR` | como el resto de modelos (`BaseModel`) |
+
+Las fechas van como texto, igual que `mesociclos.fecha_inicio`. Así se evita el problema de
+`Date` con SQLite de las pruebas (pendiente conocido de `TrainingLog`).
+
+#### Cómo se aplica en Neon sin perder datos
+
+`create_all` crearía la tabla sola al arrancar Render. Propongo **crearla a mano antes de
+fusionar**: así se comprueba con calma y `create_all` ya no hace nada (solo crea tablas que no
+existen).
+
+1. **Rama de respaldo en Neon** (consola → Branches → *Create branch*), desde la rama de
+   producción y en el momento actual. Nombre: `respaldo-antes-pr3-2026-12-12`. No cambia
+   nada en producción. No borrarla hasta que lo decidas tú. Los límites de ramas del plan
+   gratuito no los he comprobado: mira en el panel que quepa una más.
+2. **Recuento previo**, en el SQL Editor de producción (solo lectura). Anota el resultado:
+
+   ```sql
+   SELECT (SELECT count(*) FROM users)         AS usuarios,
+          (SELECT count(*) FROM training_logs) AS registros,
+          (SELECT count(*) FROM mesociclos)    AS mesociclos,
+          (SELECT count(*) FROM routines)          AS rutinas,
+          (SELECT count(*) FROM rutina_ejercicios) AS ejercicios_de_rutina;
+   ```
+3. **Crear la tabla**, en una transacción:
+
+   ```sql
+   BEGIN;
+   CREATE TABLE IF NOT EXISTS mediciones_grasa (
+       id               SERIAL PRIMARY KEY,
+       usuario_id       INTEGER NOT NULL,
+       id_cliente       VARCHAR(36) NOT NULL,
+       fecha            VARCHAR(10),
+       fecha_original   VARCHAR,
+       peso             DOUBLE PRECISION,
+       grasa            DOUBLE PRECISION NOT NULL,
+       margen_error     DOUBLE PRECISION,
+       confianza        DOUBLE PRECISION,
+       categoria        VARCHAR,
+       masa_muscular    DOUBLE PRECISION,
+       masa_grasa       DOUBLE PRECISION,
+       masa_libre_grasa DOUBLE PRECISION,
+       medidas          JSON,
+       fecha_creacion   VARCHAR
+   );
+   CREATE INDEX IF NOT EXISTS ix_mediciones_grasa_usuario_id ON mediciones_grasa (usuario_id);
+   CREATE UNIQUE INDEX IF NOT EXISTS uq_mediciones_grasa_usuario_cliente
+       ON mediciones_grasa (usuario_id, id_cliente);
+   COMMIT;
+   ```
+   El modelo SQLAlchemy llevará exactamente estas columnas e índices. Una prueba comparará el
+   SQL que genera `create_all` (dialecto PostgreSQL) con este, para que no se desvíen.
+4. **Comprobación** (solo lectura):
+
+   ```sql
+   SELECT column_name, data_type, is_nullable
+   FROM information_schema.columns WHERE table_name = 'mediciones_grasa'
+   ORDER BY ordinal_position;                                        -- 15 columnas
+   SELECT indexname FROM pg_indexes WHERE tablename = 'mediciones_grasa';  -- pkey + 2
+   SELECT count(*) FROM mediciones_grasa;                            -- 0
+   ```
+   Y repetir el recuento del paso 2: tiene que dar **lo mismo**.
+5. Fusionar; Render y Vercel publican. Tras la primera subida desde el iPhone (ver abajo):
+
+   ```sql
+   SELECT count(*), min(fecha), max(fecha) FROM mediciones_grasa WHERE usuario_id = <tu id>;
+   SELECT id_cliente, count(*) FROM mediciones_grasa GROUP BY 1 HAVING count(*) > 1;  -- 0 filas
+   ```
+   El primer número tiene que coincidir con las entradas de «Historial» en Cuerpo de DORFIN.
+
+**Cómo deshacerlo**, de menos a más:
+
+- **Solo el código:** `git revert -m 1 <commit de fusión>` en un PR. La PWA vuelve a leer solo
+  `localStorage`, que **nunca se borra** en este diseño. La tabla queda sin uso y no molesta.
+- **También la tabla:** después del revert, exportar primero (SQL Editor → resultado de
+  `SELECT * FROM mediciones_grasa` → descargar CSV) y luego `DROP TABLE mediciones_grasa;`.
+  Solo se perderían mediciones hechas en otro dispositivo después de la subida; las del
+  iPhone siguen en su `localStorage`.
+- **Si algo saliera mal en otras tablas** (no debería: solo hay `CREATE`): restaurar desde la
+  rama `respaldo-antes-pr3-2026-12-12` (Neon → Branches → *Restore*), que vuelve todo al
+  momento del respaldo.
+
+#### API
+
+- `GET /mediciones-grasa` → las del usuario, por `fecha` (las `NULL` primero) y luego `id`.
+- `POST /mediciones-grasa` con `{"mediciones": [...]}` (de 1 a 200, el mismo máximo que el
+  teléfono). **Idempotente por `id_cliente`**: inserta solo las que no existen, ignora las
+  repetidas (también si llegan dos envíos a la vez: índice único + `IntegrityError`, como en
+  `POST /training-logs`) y devuelve la lista completa.
+- Validación: `id_cliente` de 8 a 36 caracteres `[A-Za-z0-9-]`; `fecha` `YYYY-MM-DD` o
+  `null`; `grasa` entre 1 y 75; `peso` entre 0 y 400 (0 = el teléfono no tenía peso);
+  `medidas` con como mucho 60 claves de ≤ 40 caracteres y valores numéricos entre 0 y 400.
+- `DELETE /auth/me` también borrará las mediciones del usuario. Las demás tablas siguen
+  igual: hoy borrar la cuenta tampoco borra registros ni mesociclos. Es un pendiente aparte
+  que solo anoto.
+
+#### Subida de lo que ya está en el teléfono, sin duplicar
+
+El `localStorage` (`dorfin-grasa-u{id}-historial`) **no se borra nunca**. Queda como copia
+sin conexión y como respaldo. La subida es la misma operación la primera vez y todas las
+demás:
+
+1. **Cada entrada lleva un `id_cliente`.**
+   - Las nuevas: `crypto.randomUUID()` al guardarlas.
+   - Las viejas, que no lo tienen: un id **determinista**, el SHA-256 de la entrada normalizada
+     (JSON con las claves ordenadas: fecha original, peso, grasa, margen, confianza, categoría,
+     masas y medidas) con forma de UUID.
+   - Si hay dos entradas viejas idénticas, se añade su número de aparición (1.ª, 2.ª…), para
+     que no se fundan.
+   - El id calculado se escribe en la propia entrada del `localStorage`. Así no cambia aunque
+     cambie el código de normalización.
+2. **Sincronizar** = pedir `GET /mediciones-grasa` y enviar en `POST` las entradas locales cuyo
+   `id_cliente` no está en el servidor. Se hace al abrir Cuerpo de DORFIN o Mesociclo, después
+   de cada «Guardar», y al recuperar la conexión. Sin red no se envía nada (como el resto
+   de la app).
+3. **Por qué no duplica:**
+   - una entrada da siempre el mismo id;
+   - el servidor ignora los ids que ya tiene, gracias al índice único por usuario;
+   - si la subida se corta a medias, la siguiente envía solo lo que falta;
+   - otro teléfono ve las del servidor y solo sube las suyas.
+4. **Fechas viejas:**
+   - `YYYY-MM-DD` se queda igual.
+   - Una ISO con hora (las primeras versiones guardaban `toISOString()`, en UTC) se pasa a
+     la fecha del teléfono con `fechaLocal(new Date(iso))`.
+   - Cualquier otra cosa (`"Sin fecha"`) → `fecha = null`.
+   - En todos los casos el texto original va en `fecha_original`.
+
+#### PWA
+
+- `medicionesGrasaApi.list()` y `.subir(lote)` en `src/lib/api/index.ts`. Consulta
+  `['mediciones-grasa']` añadida a `CLAVES_PERSISTIDAS`, para leerla sin conexión. Es una
+  clave nueva, no cambia la forma de ninguna guardada: se actualiza `HUELLA_API` sin subir
+  `VERSION_CACHE`.
+- `useGrasaCorporal()` mantiene sus funciones (`getHistorial`, `saveHistorial`,
+  `getUltimaMedicion`, `getEvolucion`), así que `CuerpoDorfinPage` y `MesocicloPage` apenas
+  cambian. Pero el historial pasa a ser **la unión** de las del servidor y las locales aún no
+  subidas, sin repetir `id_cliente` y ordenada por fecha.
+- La página de Privacidad ya dice que la composición corporal se guarda «tanto en tu
+  dispositivo como en nuestro servidor» (`PrivacyPage.tsx:124`). Hoy no es cierto; con este
+  PR sí lo será, y no hay que cambiar el texto.
+
+### 9.4 Pruebas (fallarían con `main`, pasarían con la rama)
+
+Backend:
+
+- `/stats`:
+  - 60 kg × 5 + 70 kg × 5 → `kg_totales_mes = 650`;
+  - `"10,8,6"` con 50 kg → 1200;
+  - los registros de descanso no suman.
+- Semanas:
+  - con registros que cruzan de noviembre a diciembre, 5 semanas en orden cronológico,
+    etiquetas por lunes y semanas vacías a 0;
+  - la actual lleva `en_curso`;
+  - en la zona del usuario: el domingo a las 20:00 en Bogotá sigue siendo esa semana.
+- Mediciones:
+  - subir 3, volver a subir las mismas 3 más 1 nueva → 4 en total;
+  - dos envíos simultáneos con el mismo id → 1;
+  - nunca devuelve las de otro usuario;
+  - la validación rechaza lo que está fuera de rango;
+  - borrar la cuenta borra las suyas.
+- Esquema: el `CREATE TABLE` que genera SQLAlchemy para PostgreSQL tiene las mismas columnas,
+  tipos e índices que el SQL de 9.3.
+
+PWA:
+
+- El id determinista es el mismo para la misma entrada, distinto para dos entradas idénticas,
+  y se guarda en el `localStorage`.
+- La primera apertura sube todo el historial local; la segunda no envía nada. Una subida
+  cortada a medias, al repetirse, envía solo lo que falta.
+- Una fecha ISO con hora (las 23:30 en Bogotá) queda como ese día, no el siguiente.
+  `"Sin fecha"` → `null` sin perder el original.
+- Sin conexión no hay petición y el historial se ve con lo local.
+- El historial mostrado es la unión, sin duplicados.
+
+### 9.5 Para aprobar
+
+1. ¿Tabla `mediciones_grasa` como en 9.3, creada a mano en Neon con los pasos 1–4 **antes** de
+   fusionar?
+2. ¿Regla de volumen de 9.1? Antes, ¿ejecutas la consulta de solo lectura y me pasas el
+   resultado?
+3. ¿Semanas de 9.2: 4 completas + la actual, etiqueta por lunes, % entre las dos últimas
+   completas?
+4. ¿Subida con id determinista y `localStorage` conservado como copia (9.3)?
+5. ¿Un solo PR con las tres partes, o 9.1 + 9.2 en un PR y 9.3 en otro?
+
+## 10. Decisiones sobre la sección 9 (12-12-2026)
+
+- La foto de perfil (PR #14) funciona en el iPhone.
+- **Dos PR**:
+  1. Volumen (9.1) y semanas (9.2), sin cambios de esquema, en `fix/volumen-semanas`.
+  2. Grasa corporal (9.3) con la tabla nueva.
+- **Volumen** = peso × repeticiones con la regla de 9.1. El resultado de la consulta de solo
+  lectura no llegó en el mensaje. La regla cubre los dos casos (varios valores con comas, o
+  uno solo × `series`), así que se implementa tal cual. Con el resultado se comprobará si hay
+  formas de datos no previstas.
+- **Semanas** de lunes a domingo en la zona del usuario. % entre las dos últimas semanas
+  completas.
+- **Tabla `mediciones_grasa`** creada a mano en Neon antes de fusionar, con la rama de respaldo
+  `respaldo-antes-pr3-2026-12-12` (fecha de Colombia). Cuando llegue ese PR, el SQL se entrega
+  y se espera la confirmación de que se ejecutó antes de seguir.
+- **Subida** con id calculado y `localStorage` conservado como copia. **Condición:** el id
+  incluye la fecha y hora completas originales de cada medición. Así, dos mediciones con los
+  mismos valores en momentos distintos no se toman como la misma. Hace falta una prueba de
+  ese caso. Cómo se cumple:
+  - **Entradas antiguas con ISO completa** (`2026-06-15T23:10:00.000Z`): ese texto entra
+    entero en el hash.
+  - **Entradas guardadas solo con día** (`fechaLocal()`, `YYYY-MM-DD`): el teléfono nunca
+    guardó la hora, así que no se puede recuperar. Entra el día, y dos mediciones iguales del
+    mismo día se distinguen por su número de aparición, como en 9.3.
+  - **Entradas nuevas:** llevan `id_cliente` aleatorio y además `creada_en` con fecha y hora
+    ISO completas, así que ya no vuelve a pasar.
