@@ -1,11 +1,13 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 from typing import List
 from datetime import date
 
 from app.schemas.training import RoutineCreate, RoutineResponse, PrecargaResponse
-from app.controllers.training_logs import clave_nombre, ids_por_nombre, log_resumen
+from app.controllers.training_logs import (
+    clave_nombre, ids_por_nombre, log_resumen, nombre_registro, por_nombre_guardado,
+)
 from app.models.routine import Routine
 from app.utils.deps import get_db, get_current_user
 from app.utils.zona_horaria import hoy_usuario
@@ -76,31 +78,48 @@ def precarga(
     ) if ids_rutinas else []
 
     nombres = {e.nombre for e in ejercicios}
-    ids_nombre = ids_por_nombre(db, current_user.id, {clave_nombre(n) for n in nombres})
+    claves = {clave_nombre(n) for n in nombres}
+    ids_nombre = ids_por_nombre(db, current_user.id, claves)
     todos_ids = {e.id for e in ejercicios} | {i for ids in ids_nombre.values() for i in ids}
 
-    # El último registro del usuario de cada ejercicio, en una sola consulta.
+    # En una sola consulta: el último registro del usuario de cada ejercicio (por id) y el último
+    # de cada nombre guardado en el registro, aunque su ejercicio ya no exista
+    # (docs/arquitectura/perfil.md, 1.1).
     ultimo: dict = {}
-    if todos_ids:
-        orden = func.row_number().over(
-            partition_by=TrainingLog.ejercicio_id,
-            order_by=(TrainingLog.fecha.desc(), TrainingLog.id.desc()),
-        ).label("orden")
+    ultimo_guardado: dict = {}
+    if todos_ids or claves:
+        reciente = (TrainingLog.fecha.desc(), TrainingLog.id.desc())
+        clave = nombre_registro().label("clave")
+        orden_id = func.row_number().over(partition_by=TrainingLog.ejercicio_id, order_by=reciente).label("orden_id")
+        orden_nombre = func.row_number().over(partition_by=nombre_registro(), order_by=reciente).label("orden_nombre")
         sub = (
-            db.query(TrainingLog.id.label("id"), orden)
-            .filter(TrainingLog.usuario_id == current_user.id, TrainingLog.ejercicio_id.in_(todos_ids))
+            db.query(TrainingLog.id.label("id"), clave, orden_id, orden_nombre)
+            .filter(
+                TrainingLog.usuario_id == current_user.id,
+                or_(TrainingLog.ejercicio_id.in_(todos_ids), por_nombre_guardado(claves)),
+            )
             .subquery()
         )
-        for log in db.query(TrainingLog).join(sub, TrainingLog.id == sub.c.id).filter(sub.c.orden == 1).all():
-            ultimo[log.ejercicio_id] = log
+        filas = (
+            db.query(TrainingLog, sub.c.clave, sub.c.orden_id, sub.c.orden_nombre)
+            .join(sub, TrainingLog.id == sub.c.id)
+            .filter(or_(sub.c.orden_id == 1, sub.c.orden_nombre == 1))
+            .all()
+        )
+        for log, clave_log, o_id, o_nombre in filas:
+            if o_id == 1 and log.ejercicio_id in todos_ids:
+                ultimo[log.ejercicio_id] = log
+            if o_nombre == 1 and log.ejercicio_id != 0 and clave_log in claves:
+                ultimo_guardado[clave_log] = log
 
-    def mas_reciente(ids):
-        logs = [ultimo[i] for i in ids if i in ultimo]
+    def mas_reciente(logs):
+        logs = [l for l in logs if l is not None]
         return max(logs, key=lambda l: (l.fecha, l.id)) if logs else None
 
     por_nombre = {}
     for n in nombres:
-        log = mas_reciente(ids_nombre[clave_nombre(n)])
+        k = clave_nombre(n)
+        log = mas_reciente([ultimo.get(i) for i in ids_nombre[k]] + [ultimo_guardado.get(k)])
         por_nombre[n] = log_resumen(log) if log else None
 
     por_rutina: dict = {i: [] for i in ids_rutinas}
