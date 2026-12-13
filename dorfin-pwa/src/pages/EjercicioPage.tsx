@@ -45,6 +45,13 @@ function RIRSelector({ value, onChange }: { value: RIRLevel; onChange: (v: RIRLe
   )
 }
 
+/** Cada cuánto se repite el paso al mantener pulsado «+» o «−». */
+const REPETIR_CADA_MS = 120
+/** Red de seguridad: si nunca llega el fin del toque, deja de repetir pasado este tiempo. */
+const LIMITE_MANTENER_MS = 10_000
+/** 33,3 − 2,5 da 30.799999999999997 en coma flotante: cada paso se deja en 2 decimales. */
+const redondear2 = (x: number) => Math.round(x * 100) / 100
+
 function NumericStepper({ label, value, onChange, step = 1, min = 0, vacio = false }: {
   label: string; value: number; onChange: (v: number) => void; step?: number; min?: number
   /** Sin valor conocido: muestra «—» (p. ej. peso sin datos guardados y sin conexión). */
@@ -54,8 +61,48 @@ function NumericStepper({ label, value, onChange, step = 1, min = 0, vacio = fal
   const [editing, setEditing] = useState(false)
   const [inputVal, setInputVal] = useState(String(value))
 
-  const startHold = (delta: number) => { interval.current = setInterval(() => onChange(Math.max(min, value + delta)), 120) }
-  const stopHold = () => { if (interval.current) clearInterval(interval.current) }
+  const pararRef = useRef(() => {
+    if (interval.current) clearInterval(interval.current)
+    interval.current = null
+  })
+  const stopHold = pararRef.current
+
+  // iOS puede no avisar del fin del toque (llamada, cambio de app…): se para al ocultarse la
+  // página, al perder el foco la ventana y al desmontar.
+  useEffect(() => {
+    const parar = pararRef.current
+    const alCambiarVisibilidad = () => { if (document.visibilityState === 'hidden') parar() }
+    document.addEventListener('visibilitychange', alCambiarVisibilidad)
+    window.addEventListener('blur', parar)
+    return () => {
+      parar()
+      document.removeEventListener('visibilitychange', alCambiarVisibilidad)
+      window.removeEventListener('blur', parar)
+    }
+  }, [])
+
+  /**
+   * Un paso al pulsar y otro cada REPETIR_CADA_MS mientras siga pulsado. El valor se acumula
+   * aquí (no el `value` del momento de pulsar, #41) y se usa el `onChange` del momento de pulsar:
+   * un gesto es una sola elección (con peso sin dato, cada paso va a todas las series que faltan).
+   */
+  const startHold = (delta: number) => {
+    stopHold()
+    const cambiar = onChange
+    let actual = value
+    const paso = () => {
+      const siguiente = redondear2(Math.max(min, actual + delta))
+      if (siguiente === actual) return
+      actual = siguiente
+      cambiar(siguiente)
+    }
+    paso()
+    const inicio = Date.now()
+    interval.current = setInterval(() => {
+      if (Date.now() - inicio > LIMITE_MANTENER_MS) stopHold()
+      else paso()
+    }, REPETIR_CADA_MS)
+  }
 
   const commitEdit = () => {
     const parsed = parseFloat(inputVal)
@@ -68,9 +115,10 @@ function NumericStepper({ label, value, onChange, step = 1, min = 0, vacio = fal
       <p className="text-dorfin-muted text-xs font-medium tracking-widest uppercase mb-3 text-center">{label}</p>
       <div className="flex items-center gap-4">
         <motion.button whileTap={{ scale: 0.88 }} aria-label={`Bajar ${label}`}
-          onPointerDown={() => { onChange(Math.max(min, value - step)); startHold(-step) }}
-          onPointerUp={stopHold} onPointerLeave={stopHold}
-          className="w-14 h-14 rounded-2xl bg-dorfin-green flex items-center justify-center shadow-glow-sm">
+          onPointerDown={() => startHold(-step)}
+          onPointerUp={stopHold} onPointerLeave={stopHold} onPointerCancel={stopHold} onLostPointerCapture={stopHold}
+          onContextMenu={(e) => e.preventDefault()}
+          className="touch-none select-none [-webkit-touch-callout:none] w-14 h-14 rounded-2xl bg-dorfin-green flex items-center justify-center shadow-glow-sm">
           <ChevronDown size={22} className="text-dorfin-bg" strokeWidth={3} />
         </motion.button>
         <div className="flex-1 text-center">
@@ -94,9 +142,10 @@ function NumericStepper({ label, value, onChange, step = 1, min = 0, vacio = fal
           )}
         </div>
         <motion.button whileTap={{ scale: 0.88 }} aria-label={`Subir ${label}`}
-          onPointerDown={() => { onChange(value + step); startHold(step) }}
-          onPointerUp={stopHold} onPointerLeave={stopHold}
-          className="w-14 h-14 rounded-2xl bg-dorfin-green flex items-center justify-center shadow-glow-sm">
+          onPointerDown={() => startHold(step)}
+          onPointerUp={stopHold} onPointerLeave={stopHold} onPointerCancel={stopHold} onLostPointerCapture={stopHold}
+          onContextMenu={(e) => e.preventDefault()}
+          className="touch-none select-none [-webkit-touch-callout:none] w-14 h-14 rounded-2xl bg-dorfin-green flex items-center justify-center shadow-glow-sm">
           <ChevronUp size={22} className="text-dorfin-bg" strokeWidth={3} />
         </motion.button>
       </div>
