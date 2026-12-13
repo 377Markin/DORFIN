@@ -65,6 +65,10 @@ export interface Routine {
   dia: number
   fecha_creacion?: string
   completado_hoy?: boolean
+  // Lugar en el ciclo (1…n) por orden (dia, id). Opcionales: el backend anterior y las copias
+  // guardadas antes de este cambio no los traen (docs/arquitectura/ciclo-entrenamiento.md, 4).
+  posicion?: number
+  n?: number
 }
 
 export interface RoutineCreate {

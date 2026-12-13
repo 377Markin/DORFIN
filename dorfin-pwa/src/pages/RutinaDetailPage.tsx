@@ -11,6 +11,7 @@ import { useAuthStore } from '@/lib/stores/authStore'
 import { useSinConexion, exigirConexion } from '@/lib/red'
 import { invalidarPrecarga } from '@/lib/precarga'
 import { confirmarBorrarEjercicio } from '@/lib/borrado'
+import { etiquetaDia } from '@/lib/ciclo'
 
 export default function RutinaDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -207,7 +208,7 @@ export default function RutinaDetailPage() {
           <Skeleton className="h-10 w-48" />
         ) : (
           <>
-            <p className="text-dorfin-muted text-xs tracking-widest uppercase mb-1">Día {routine?.dia}</p>
+            <p className="text-dorfin-muted text-xs tracking-widest uppercase mb-1">{routine ? etiquetaDia(routine) : ''}</p>
             <h1 className="font-display text-3xl text-dorfin-text leading-tight">{routine?.nombre}</h1>
             {ejercicios && ejercicios.length > 0 && (
               <div className="flex items-center gap-2 mt-2">

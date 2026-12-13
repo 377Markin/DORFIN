@@ -61,6 +61,9 @@ class RoutineResponse(BaseModel):
     dia: int
     fecha_creacion: Optional[str] = None
     completado_hoy: Optional[bool] = False
+    # Lugar en el ciclo (1…n) por orden (dia, id): docs/arquitectura/ciclo-entrenamiento.md, 4.
+    posicion: Optional[int] = None
+    n: Optional[int] = None
 
     class Config:
         from_attributes = True

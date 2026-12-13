@@ -18,19 +18,53 @@ from app.models.traininglog import TrainingLog
 router = APIRouter(prefix="/rutinas", tags=["Rutinas"])
 
 
+# ── Orden del ciclo (docs/arquitectura/ciclo-entrenamiento.md, sección 4) ──────────────────────
+# La posición de una rutina es su lugar por (dia, id): estable aunque `dia` tenga repetidos o
+# huecos (datos de la app anterior). Al crear, editar y borrar, `dia` se deja en 1…N. Leer no
+# cambia nada en la BD.
+
+def _ordenadas(db: Session, usuario_id: int) -> List[Routine]:
+    return (
+        db.query(Routine)
+        .filter(Routine.usuario_id == usuario_id)
+        .order_by(Routine.dia, Routine.id)
+        .all()
+    )
+
+
+def _renumerar(rutinas: List[Routine]) -> None:
+    for i, r in enumerate(rutinas, start=1):
+        if r.dia != i:
+            r.dia = i
+
+
+def _colocar(rutinas: List[Routine], rutina: Routine, posicion: int) -> None:
+    """Pone `rutina` en `posicion` (1…N; fuera de rango, al principio o al final) y renumera."""
+    resto = [r for r in rutinas if r.id != rutina.id]
+    p = min(max(posicion, 1), len(resto) + 1)
+    resto.insert(p - 1, rutina)
+    _renumerar(resto)
+
+
+def _con_posicion(rutinas: List[Routine], hoy: date) -> list:
+    """rutinas: ya en el orden del ciclo (_ordenadas)."""
+    n = len(rutinas)
+    return [r.to_dict(hoy, posicion=i, n=n) for i, r in enumerate(rutinas, start=1)]
+
+
+def _una_con_posicion(db: Session, rutina: Routine, hoy: date) -> dict:
+    rutinas = _ordenadas(db, rutina.usuario_id)
+    posicion = next(i for i, r in enumerate(rutinas, start=1) if r.id == rutina.id)
+    return rutina.to_dict(hoy, posicion=posicion, n=len(rutinas))
+
+
 @router.get("/", response_model=List[RoutineResponse])
 def list_routines(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
     hoy: date = Depends(hoy_usuario),
 ):
-    routines = (
-        db.query(Routine)
-        .filter(Routine.usuario_id == current_user.id)
-        .order_by(Routine.dia)
-        .all()
-    )
-    return [r.to_dict(hoy) for r in routines]
+    return _con_posicion(_ordenadas(db, current_user.id), hoy)
 
 
 @router.post("/", response_model=RoutineResponse, status_code=201)
@@ -46,9 +80,12 @@ def create_routine(
         dia=body.dia,
     )
     db.add(routine)
+    db.flush()  # id asignado: desempata y la excluye al colocarla
+    # `dia` es la posición donde entra; las de esa posición en adelante bajan una.
+    _colocar(_ordenadas(db, current_user.id), routine, body.dia)
     db.commit()
     db.refresh(routine)
-    return routine.to_dict(hoy)
+    return _una_con_posicion(db, routine, hoy)
 
 
 # Antes de /{routine_id}: si no, FastAPI intentaría convertir «precarga» en entero (422).
@@ -63,12 +100,7 @@ def precarga(
     Mismas formas que GET /rutinas/{id}, GET /rutinas/{id}/ejercicios/,
     GET /training-logs/ultimo/{id} y el último del historial por nombre.
     Número fijo de consultas, sean cuantos sean los ejercicios."""
-    rutinas = (
-        db.query(Routine)
-        .filter(Routine.usuario_id == current_user.id)
-        .order_by(Routine.dia)
-        .all()
-    )
+    rutinas = _ordenadas(db, current_user.id)
     ids_rutinas = [r.id for r in rutinas]
     ejercicios = (
         db.query(RutinaEjercicio)
@@ -127,7 +159,9 @@ def precarga(
         por_rutina[e.rutina_id].append(e.to_dict())
 
     return {
-        "rutinas": [{"rutina": r.to_dict(hoy), "ejercicios": por_rutina[r.id]} for r in rutinas],
+        "rutinas": [
+            {"rutina": d, "ejercicios": por_rutina[d["id"]]} for d in _con_posicion(rutinas, hoy)
+        ],
         "ultimo_por_ejercicio": {
             str(e.id): (ultimo[e.id].to_dict() if e.id in ultimo else None) for e in ejercicios
         },
@@ -149,7 +183,7 @@ def get_routine(
     )
     if not routine:
         raise HTTPException(status_code=404, detail="Rutina no encontrada")
-    return routine.to_dict(hoy)
+    return _una_con_posicion(db, routine, hoy)
 
 
 @router.put("/{routine_id}", response_model=RoutineResponse)
@@ -168,10 +202,17 @@ def update_routine(
     if not routine:
         raise HTTPException(status_code=404, detail="Rutina no encontrada")
     routine.nombre = body.nombre
-    routine.dia = body.dia
+    rutinas = _ordenadas(db, current_user.id)
+    posicion_actual = next(i for i, r in enumerate(rutinas, start=1) if r.id == routine.id)
+    # Se mueve solo si `dia` cambia de verdad. La app nueva envía la posición; la anterior, el `dia`
+    # guardado (que con datos antiguos puede no coincidir): ninguno de los dos la mueve.
+    if body.dia in (posicion_actual, routine.dia):
+        _renumerar(rutinas)
+    else:
+        _colocar(rutinas, routine, body.dia)
     db.commit()
     db.refresh(routine)
-    return routine.to_dict(hoy)
+    return _una_con_posicion(db, routine, hoy)
 
 @router.delete("/{routine_id}", status_code=204)
 def delete_routine(
@@ -192,6 +233,8 @@ def delete_routine(
     db.query(RutinaEjercicio).filter(RutinaEjercicio.rutina_id == routine_id).delete()
 
     db.delete(routine)
+    db.flush()
+    _renumerar(_ordenadas(db, current_user.id))  # sin huecos
     db.commit()
 
 
@@ -212,7 +255,9 @@ def completar_rutina(
     routine.completado_fecha = hoy
     db.commit()
     db.refresh(routine)
-    return routine.to_dict(hoy)
+    return _una_con_posicion(db, routine, hoy)
+
+
 @router.post("/{routine_id}/descanso", response_model=RoutineResponse)
 def registrar_descanso(
     routine_id: int,
@@ -254,7 +299,7 @@ def registrar_descanso(
     routine.completado_fecha = hoy
     db.commit()
     db.refresh(routine)
-    return routine.to_dict(hoy)
+    return _una_con_posicion(db, routine, hoy)
 
 @router.post("/reset-ciclo", response_model=List[RoutineResponse])
 def reset_ciclo(
@@ -263,10 +308,8 @@ def reset_ciclo(
     hoy: date = Depends(hoy_usuario),
 ):
     """Resetea todas las rutinas del usuario a no completado."""
-    rutinas = db.query(Routine).filter(
-        Routine.usuario_id == current_user.id
-    ).all()
+    rutinas = _ordenadas(db, current_user.id)
     for r in rutinas:
         r.completado_fecha = None
     db.commit()
-    return [r.to_dict(hoy) for r in rutinas]
+    return _con_posicion(rutinas, hoy)

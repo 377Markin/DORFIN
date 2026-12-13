@@ -12,6 +12,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useSinConexion, exigirConexion, navegadorSinRed } from '@/lib/red'
 import { invalidarPrecarga } from '@/lib/precarga'
 import { confirmarBorrarRutina } from '@/lib/borrado'
+import { etiquetaDia } from '@/lib/ciclo'
 
 const MUSCLE_GROUPS = [
   'Pectoral, hombro y tríceps',
@@ -230,6 +231,12 @@ export default function RutinasPage() {
   const [showForm, setShowForm] = useState(false)
   const [nombre, setNombre] = useState('')
   const [dia, setDia] = useState(1)
+  // «Día #» es la posición donde entra el día nuevo: por defecto, al final (N + 1). Con 1, cada día
+  // nuevo se colocaría el primero y movería todos los demás.
+  const posicionFinal = (routines?.length ?? 0) + 1
+  useEffect(() => {
+    if (showForm) setDia(posicionFinal)
+  }, [showForm])
 
   useEffect(() => {
     if (searchParams.get('nuevo') === '1') {
@@ -315,7 +322,7 @@ export default function RutinasPage() {
                         : <Dumbbell size={16} className={isFirst ? 'text-dorfin-bg' : 'text-dorfin-green'} />
                       }
                       <span className={`text-xs font-bold tracking-widest uppercase ${isFirst ? 'text-dorfin-bg/70' : 'text-dorfin-muted'}`}>
-                        Día {routine.dia}
+                        {etiquetaDia(routine)}
                       </span>
                     </div>
                     <h3 className={`font-body font-semibold text-lg leading-tight ${isFirst ? 'text-dorfin-bg' : 'text-dorfin-text'}`}>
@@ -373,7 +380,7 @@ export default function RutinasPage() {
               <div className="grid grid-cols-4 gap-2">
                 <div className="col-span-1">
                   <label className="text-dorfin-muted text-xs mb-1 block">Día #</label>
-                  <input type="number" min={1} value={dia}
+                  <input type="number" min={1} max={posicionFinal} value={dia}
                     onChange={(e) => setDia(Number(e.target.value))}
                     className="input-field text-center" />
                 </div>
