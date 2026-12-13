@@ -337,3 +337,130 @@ píldora sin solaparse, `padding-bottom` de la barra = 34 px, tarjetas con la mi
 `MesocicloPage` (92dvh) ya tenían un alto máximo en línea. Las que no tenían ninguno eran la
 hoja «¿Cómo funciona?» de `MesocicloPage` y la de `CuerpoDorfinPage`. Las cuatro pasan a
 `max-h-[85vh]` para que se comporten igual.
+
+## 8. Lo implementado (fase 2)
+
+Rama `fix/visibilidad-movil`, un commit por tema. Solo frontend; sin cambios de backend ni de
+esquema.
+
+| Tema | Archivos | Prueba (falla con `main`, pasa con la rama) |
+|---|---|---|
+| Grises de texto AA; tokens aparte para lo que no es texto | `tailwind.config.js`, `src/lib/colores.ts`, 6 páginas/componentes | `visibilidad-movil.test.tsx` §1 |
+| Zonas seguras: banda opaca, cabeceras, pie, barra inferior, temporizador, «‹ Mis rutinas» a 44 px | `index.css`, `FondoBarraEstado.tsx`, 10 páginas | §2 |
+| Avisos bajo la zona segura, opacos, borde ≥ 3:1 | `Avisos.tsx`, `App.tsx` | §3 |
+| «Sin conexión» y pendientes en una barra que empuja el contenido | `BarraAvisos.tsx`, `IndicadorSinConexion.tsx`, `SeriesPendientes.tsx`, `App.tsx` | §4 |
+| Tarjetas sin `transition-all` ni entrada horizontal; borde ≥ 3:1 | `RutinaDetailPage.tsx`, `RutinasPage.tsx` | `tarjetas-alineadas.test.tsx` |
+| «Reducir movimiento» | `ProveedorMovimiento.tsx`, `App.tsx` | `movimiento-reducido.test.tsx` |
+| Hojas inferiores ≤ 85vh | `ModalAyudaMedida.tsx`, `MesocicloPage.tsx` (2), `CuerpoDorfinPage.tsx` | `visibilidad-movil.test.tsx` §5 |
+
+Suite completa: 125 pruebas (antes 102), `npm run build` correcto.
+
+### 8.1 Grises: cuántos usos quedaron en cada grupo
+
+Revisados uno a uno los 327 usos de `faint` y `muted` (clases de Tailwind y colores en
+hexadecimal en estilos en línea y SVG):
+
+| Grupo | `faint` (antes #4A4468) | `muted` (antes #8B84A8) | Total | Valor ahora |
+|---|---|---|---|---|
+| **Texto** (incluye iconos con significado: papelera, mostrar contraseña, chevrons de listas; opciones no elegidas; placeholder) | 156 (152 clases, 1 `placeholder`, 3 SVG/en línea) | 162 (160 clases, 2 en línea) | **318** | `faint` #8780A8, `muted` #A39CC0 |
+| **No es texto**: decoración y estados desactivados a propósito → `apagado` (#4A4468, sin cambios) | 7 | — | **7** | igual que antes |
+| **No es texto**: bordes de un spinner → `tenue` (#8B84A8, sin cambios) | — | 2 | **2** | igual que antes |
+
+- Los 162 de `muted` incluyen uno que era `faint` y se pasó a `muted`: «esperando conexión»
+  en la lista de pendientes va sobre `surface`, donde `faint` se queda en 4,30:1.
+- `apagado` (7): botón «Aceptar» desactivado del consentimiento, botón de semana base
+  desactivado en Perfil (`/30`), candado de semanas bloqueadas, icono de calendario junto a
+  «Inicio:», ilustración de gráfico vacío en Cuerpo, signo «×» entre kg y reps, y el relleno
+  de las barras de métodos no elegidos en Cuerpo (en línea).
+- `tenue` (2): `border-…/40` y `border-t-…` del spinner de Perfil.
+- Texto deliberadamente sutil que se queda en el grupo de texto: «toca el cuerpo para ver
+  medidas» (Cuerpo) conserva su `opacity-50`.
+
+### 8.2 Cambios respecto a la sección 3
+
+- **Borde de las tarjetas de ejercicio: `purple/90`, no `purple/60`.** Con `/60` las capturas
+  midieron 2,10:1 frente a la página (la sección 3.5 suponía ≥ 3:1 y era incorrecto). Con `/90`:
+  3,30:1 frente a la página y 3,05:1 frente a la tarjeta. La prueba calcula el contraste de la
+  opacidad usada.
+- La banda bajo la barra de estado va en `z-[56]` (la barra de avisos en `z-[55]`).
+- Fondo del aviso y de la barra de avisos frente a la página: 1,22:1. El límite visible lo da
+  el borde (aviso: 14,25:1 en verde, 3,81:1 en morado; barra: borde inferior morado,
+  3,81:1), que es lo que pide el criterio 1.4.11.
+- `IndicadorPendientes` refresca la cola al montarse, así que `BarraAvisos` monta siempre los
+  dos indicadores y solo se oculta (`hidden`).
+
+### 8.3 Capturas y medidas antes/después
+
+Mismo script, pantallas y dispositivos que en la fase 1 (Chromium con zonas seguras
+emuladas; barra de estado dibujada encima). «Antes» se volvió a medir sobre `main` con el
+script actualizado (`~/DORFIN-capturas/antes/medidas-comparables.json`, las imágenes de la
+fase 1 no se tocaron). «Después» en `~/DORFIN-capturas/despues/`. El contraste se calcula
+con los colores que mide el navegador, mezclando las transparencias sobre el fondo real.
+
+| Dispositivo | Medida | Antes | Después |
+|---|---|---|---|
+| 15 Pro | Aviso: borde superior (zona segura 59 px) | 16 px | 67 px |
+| 15 Pro | Aviso: texto sobre su fondo | 15.32:1 | 13.84:1 |
+| 15 Pro | Aviso: fondo frente a la página | 1.10:1 | 1.22:1 |
+| 15 Pro | Aviso: borde frente a la página | 1.63:1 | 14.25:1 |
+| 15 Pro | Franja: contenedor (top–bottom) | 0–84.5 px | 59–98 px |
+| 15 Pro | Franja: texto (tamaño, contraste) | 11px, 5.02:1 | 12px, 13.84:1 |
+| 15 Pro | Franja: fondo frente a la página | 1.09:1 | 1.22:1 |
+| 15 Pro | Píldora: posición (top–bottom) | 71–101 px | 65–91 px |
+| 15 Pro | ¿Franja y píldora se solapan? | sí | no |
+| 15 Pro | Píldora: texto | 13.34:1 | 13.34:1 |
+| 15 Pro | Título de la página (top) con la franja | 56 px | 110 px |
+| 15 Pro | «‹ Mis rutinas»: top / alto táctil | 56 px / 20 px | 59 px / 44 px |
+| 15 Pro | «‹ Mis rutinas»: contraste | 5.49:1 | 7.43:1 |
+| 15 Pro | «Pectoral · 4 series» | 1.94:1 | 4.76:1 |
+| 15 Pro | Contador «0/6» | 2.13:1 | 5.23:1 |
+| 15 Pro | Etiqueta inactiva de la barra inferior | 1.94:1 | 4.76:1 |
+| 15 Pro | Borde de tarjeta frente a la página | 1.36:1 | 3.30:1 |
+| 15 Pro | Barra inferior: padding-bottom | 0px | 34px |
+| 15 Pro | Tarjetas a 150 ms: posiciones x distintas | 6 (7–20 px) | 1 (20–20 px) |
+| 15 Pro | Banda opaca bajo la barra de estado | no hay | 0–59 px |
+| SE | Aviso: borde superior (zona segura 20 px) | 16 px | 28 px |
+| SE | Aviso: texto sobre su fondo | 15.32:1 | 13.84:1 |
+| SE | Aviso: fondo frente a la página | 1.10:1 | 1.22:1 |
+| SE | Aviso: borde frente a la página | 1.63:1 | 14.25:1 |
+| SE | Franja: contenedor (top–bottom) | 0–45.5 px | 20–59 px |
+| SE | Franja: texto (tamaño, contraste) | 11px, 5.02:1 | 12px, 13.84:1 |
+| SE | Franja: fondo frente a la página | 1.09:1 | 1.22:1 |
+| SE | Píldora: posición (top–bottom) | 32–62 px | 26–52 px |
+| SE | ¿Franja y píldora se solapan? | sí | no |
+| SE | Píldora: texto | 13.34:1 | 13.34:1 |
+| SE | Título de la página (top) con la franja | 56 px | 95 px |
+| SE | «‹ Mis rutinas»: top / alto táctil | 56 px / 20 px | 44 px / 44 px |
+| SE | «‹ Mis rutinas»: contraste | 5.49:1 | 7.43:1 |
+| SE | «Pectoral · 4 series» | 1.94:1 | 4.76:1 |
+| SE | Contador «0/6» | 2.13:1 | 5.23:1 |
+| SE | Etiqueta inactiva de la barra inferior | 1.94:1 | 4.76:1 |
+| SE | Borde de tarjeta frente a la página | 1.36:1 | 3.30:1 |
+| SE | Barra inferior: padding-bottom | 0px | 0px |
+| SE | Tarjetas a 150 ms: posiciones x distintas | 6 (0.2–7.9 px) | 1 (20–20 px) |
+| SE | Banda opaca bajo la barra de estado | no hay | 0–20 px |
+
+Lo que no cambia y es correcto: en el SE (sin indicador de inicio) el `padding-bottom` de la
+barra inferior sigue en 0 y las cabeceras quedan a 56 px como antes. «Mis rutinas» empieza
+a 59 px en el 15 Pro: es la zona táctil de 44 px, que llega justo al borde de la zona segura;
+el texto queda en y ≈ 72–90 px.
+
+### 8.4 Visto de paso, fuera de alcance (anotado, sin corregir)
+
+- En Rutinas, el botón «✓ Registrar descanso de hoy» de la tarjeta de descanso usa
+  `text-dorfin-bg` sobre la tarjeta oscura: casi invisible (se ve en
+  `iphone15pro-2a-sin-conexion-y-pendientes.png`). Pensado para la tarjeta verde «hecha»,
+  no para la normal.
+
+## 9. Cómo comprobarlo en el iPhone
+
+Los pasos detallados están en el PR. Dos cosas condicionan la prueba:
+
+- **Hay que probarlo instalado.** En una pestaña de Safari la barra de estado no se superpone
+  a la web (`env(safe-area-inset-top)` vale 0): los problemas solo aparecen en modo
+  standalone. La vista previa del PR se añade a la pantalla de inicio como una app aparte
+  (otro dominio, no toca la instalada) y se borra al terminar.
+- **La vista previa necesita la API.** Las vistas previas de Vercel piden iniciar sesión en
+  Vercel y su dominio no está en `ALLOWED_ORIGINS` de Render: sin añadirlo (temporalmente)
+  solo se ve la pantalla de acceso. Alternativa: revisarlo en producción después de
+  fusionar, cerrando la PWA del todo y abriéndola dos veces para que entre la versión nueva.
