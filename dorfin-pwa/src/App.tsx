@@ -6,6 +6,7 @@ import { BottomNav } from '@/components/shared/BottomNav'
 import { ProtectedRoute } from '@/components/shared'
 import ConsentModal from '@/components/ConsentModal'
 import { SincronizadorSeries } from '@/components/shared/SeriesPendientes'
+import { ReanudarAlAbrir } from '@/components/shared/EjercicioAMedias'
 import { ProveedorConsultas } from '@/components/shared/ProveedorConsultas'
 import { BarraAvisos } from '@/components/shared/BarraAvisos'
 import { FondoBarraEstado } from '@/components/shared/FondoBarraEstado'
@@ -78,6 +79,8 @@ function AppLayout() {
 
       {/* Series guardadas en el teléfono pendientes de llegar al servidor */}
       <SincronizadorSeries />
+      {/* Si iOS cerró la app a mitad de un ejercicio, se vuelve a él (ejercicio-en-curso.md, 4.1) */}
+      <ReanudarAlAbrir />
       {/* «La última vez» de todos los ejercicios en el teléfono, para usar la app sin red */}
       {isAuthenticated && <PrecargaSinConexion />}
 

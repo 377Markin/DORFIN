@@ -231,11 +231,6 @@ export interface ActiveSet {
   idCliente?: string
 }
 
-export interface ActiveExercise {
-  ejercicio: Exercise
-  sets: ActiveSet[]
-  totalSeries: number
-}
 // ── Composición corporal — Medidas ───────────────────────────
 // Todas las medidas que el usuario puede ingresar.
 // El formulario semanal y CuerpoDorfinPage comparten esta estructura.

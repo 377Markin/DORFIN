@@ -198,14 +198,19 @@ export function NotaSinSincronizar({ className = '' }: { className?: string }) {
   )
 }
 
-export function EstadoSeries({ series }: { series: { serieNum: number; idCliente?: string }[] }) {
+/**
+ * `registrando`: id_cliente ya escritos en la copia del ejercicio en curso pero aún no en la cola
+ * (docs/arquitectura/ejercicio-en-curso.md 6.1). No están en la cola, pero tampoco en el servidor:
+ * cuentan como pendientes, nunca como sincronizadas.
+ */
+export function EstadoSeries({ series, registrando = [] }: { series: { serieNum: number; idCliente?: string }[]; registrando?: string[] }) {
   const pendientes = useColaStore((s) => s.pendientes)
   const conId = series.filter((s) => s.idCliente)
   if (conId.length === 0) return null
   return (
     <div className="flex flex-wrap gap-1.5 mt-2" aria-label="Estado de las series">
       {conId.map((s) => {
-        const estado = estadoDeSerie(s.idCliente!, { pendientes })
+        const estado = registrando.includes(s.idCliente!) ? 'pendiente' : estadoDeSerie(s.idCliente!, { pendientes })
         const { icono, clase } = ESTILO[estado]
         return (
           <span key={s.serieNum} className={`text-[10px] font-medium px-2 py-0.5 rounded-full border ${clase}`}>

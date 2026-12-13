@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { useAuthStore } from '@/lib/stores/authStore'
+import { useWorkoutStore } from '@/lib/stores/workoutStore'
 import { authApi } from '@/lib/api/auth'
 import { trainingLogsApi } from '@/lib/api'
 import type { LoginRequest, RegisterRequest, TrainingLogCreate, EntradaHistorial } from '@/types'
@@ -18,11 +19,14 @@ import { refrescarCola, useColaStore } from '@/lib/sync'
 
 /**
  * Cierra la sesión en el teléfono: credenciales, memoria y la caché guardada del usuario.
- * La cola de series (otra tabla) se conserva y se envía cuando vuelva a entrar.
+ * La cola de series (otra tabla) se conserva y se envía cuando vuelva a entrar. El ejercicio en
+ * curso (docs/arquitectura/ejercicio-en-curso.md) se borra.
  * Primero clearAuth: así una escritura de la caché ya programada no la vuelve a crear.
  */
 export function cerrarSesionLocal(qc: ReturnType<typeof useQueryClient>) {
   const usuarioId = useAuthStore.getState().user?.id
+  // El ejercicio en curso es estado de pantalla: se borra (D2). Sus series siguen en la cola.
+  if (usuarioId !== undefined) useWorkoutStore.getState().descartar(usuarioId)
   useAuthStore.getState().clearAuth()
   qc.clear()
   if (usuarioId !== undefined) void borrarCacheUsuario(usuarioId)

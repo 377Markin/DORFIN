@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { useParams, useLocation, useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { ChevronLeft, Check, ChevronUp, ChevronDown, Zap, SkipForward } from 'lucide-react'
@@ -8,9 +8,12 @@ import { trainingLogsApi } from '@/lib/api'
 import { useWorkoutStore } from '@/lib/stores/workoutStore'
 import { Skeleton } from '@/components/shared'
 import { EstadoSeries, AVISO_MS } from '@/components/shared/SeriesPendientes'
-import { TemporizadorDescanso } from '@/components/shared/TemporizadorDescanso'
-import { registrarSerie, estadoDeSerie, useColaStore, refrescarCola } from '@/lib/sync'
-import { estadoConsulta, resolverUltimaVez } from '@/lib/ultimaVez'
+import { TemporizadorDescanso, useSegundosRestantes } from '@/components/shared/TemporizadorDescanso'
+import { registrarSerie, estadoDeSerie, useColaStore, refrescarCola, cuerpoSerie } from '@/lib/sync'
+import { estadoConsulta, resolverUltimaVez, type UltimaVez } from '@/lib/ultimaVez'
+import { useAuthStore } from '@/lib/stores/authStore'
+import { caducado, esElMismo, serieActual } from '@/lib/ejercicioEnCurso'
+import { cruzarConLaCola } from '@/lib/cruceConLaCola'
 import toast from 'react-hot-toast'
 import type { Exercise, RIRLevel } from '@/types'
 
@@ -64,7 +67,7 @@ function NumericStepper({ label, value, onChange, step = 1, min = 0, vacio = fal
     <div className="bg-dorfin-surface rounded-2xl p-4 border border-dorfin-border">
       <p className="text-dorfin-muted text-xs font-medium tracking-widest uppercase mb-3 text-center">{label}</p>
       <div className="flex items-center gap-4">
-        <motion.button whileTap={{ scale: 0.88 }}
+        <motion.button whileTap={{ scale: 0.88 }} aria-label={`Bajar ${label}`}
           onPointerDown={() => { onChange(Math.max(min, value - step)); startHold(-step) }}
           onPointerUp={stopHold} onPointerLeave={stopHold}
           className="w-14 h-14 rounded-2xl bg-dorfin-green flex items-center justify-center shadow-glow-sm">
@@ -90,7 +93,7 @@ function NumericStepper({ label, value, onChange, step = 1, min = 0, vacio = fal
             </span>
           )}
         </div>
-        <motion.button whileTap={{ scale: 0.88 }}
+        <motion.button whileTap={{ scale: 0.88 }} aria-label={`Subir ${label}`}
           onPointerDown={() => { onChange(value + step); startHold(step) }}
           onPointerUp={stopHold} onPointerLeave={stopHold}
           className="w-14 h-14 rounded-2xl bg-dorfin-green flex items-center justify-center shadow-glow-sm">
@@ -112,24 +115,36 @@ export default function EjercicioPage() {
   const { id } = useParams<{ id: string }>()
   const location = useLocation()
   const navigate = useNavigate()
+  const usuarioId = useAuthStore((s) => (s.isAuthenticated ? s.user?.id : undefined))
 
   const stateExercise = location.state?.exercise as Exercise | undefined
   const { data: fetchedExercise } = useExercise(stateExercise ? null : Number(id))
   const exercise = stateExercise ?? fetchedExercise
+  const rutinaIdRuta = location.state?.rutinaId
 
   const qUltimo = useUltimoLog(exercise?.id ?? null)
-  const rirObjetivo: number[] = location.state?.rir_objetivo ?? []
   const [guardando, setGuardando] = useState(false)
 
-  const { activeExercise, startExercise, updateSet, completeSet, restTimerActive, restSecondsLeft, setRestTimer, stopRestTimer } = useWorkoutStore()
+  // El ejercicio en curso (docs/arquitectura/ejercicio-en-curso.md): en memoria y copiado al
+  // teléfono. `propio` es el de esta pantalla; si es otro (o ninguno), aún no se ha decidido.
+  const enCurso = useWorkoutStore((s) => s.enCurso)
+  const reconciliado = useWorkoutStore((s) => s.reconciliado)
+  const propio = enCurso && exercise && enCurso.usuario_id === usuarioId && esElMismo(enCurso, exercise.id, rutinaIdRuta)
+    ? enCurso : null
 
-  const TOTAL_SERIES = location.state?.series ?? 4
-  const DESCANSO = location.state?.descanso ?? 90
+  const TOTAL_SERIES: number = propio?.total_series ?? location.state?.series ?? 4
+  const DESCANSO: number = propio?.descanso_s ?? location.state?.descanso ?? 90
+  const rirObjetivo: number[] = propio?.rir_objetivo ?? location.state?.rir_objetivo ?? []
 
-  const [phase, setPhase] = useState<Phase>('warmup')
-  const [warmupIndex, setWarmupIndex] = useState(0)
-  const [warmupResting, setWarmupResting] = useState(false)
-  const [currentSerie, setCurrentSerie] = useState(1)
+  const phase: Phase = propio?.fase ?? 'warmup'
+  const warmupIndex = propio?.aproximacion ?? 0
+  const descanso = propio?.descanso ?? null
+  const warmupResting = descanso?.tipo === 'aproximacion'
+  const restTimerActive = descanso !== null
+  const restSecondsLeft = useSegundosRestantes(descanso)
+  const currentSerie = propio ? serieActual(propio) : 1
+  const pesoSinDato = propio?.peso_sin_dato ?? false
+
   // Busca último log por nombre para compartir historial entre días
   const qNombre = useQuery({
     queryKey: ['ultimo-log-nombre', exercise?.nombre],
@@ -144,27 +159,25 @@ export default function EjercicioPage() {
   })
   const restaurando = useIsRestoring()
 
-  // Series de este ejercicio que siguen en la cola del teléfono y son de antes de abrir la
-  // pantalla (las de hoy, mientras entrenas, no cuentan como «la última vez»).
+  // Series de este ejercicio que siguen en la cola del teléfono y son de antes de empezarlo
+  // (las de este ejercicio en curso nunca cuentan como «la última vez»).
   const apertura = useRef(Date.now())
   const colaCargada = useColaStore((s) => s.cargada)
   const pendientes = useColaStore((s) => s.pendientes)
   useEffect(() => { void refrescarCola() }, [])
+  const desde = propio?.iniciado_en ?? apertura.current
   const enColaPrevia = exercise
-    ? pendientes.filter((p) => p.cuerpo.ejercicio_id === exercise.id && p.creada_en < apertura.current).slice(-1)[0]
+    ? pendientes.filter((p) => p.cuerpo.ejercicio_id === exercise.id && p.creada_en < desde).slice(-1)[0]
     : undefined
 
-  // Lo que se sabe de «la última vez» (docs/arquitectura/lectura-offline.md, sección 6):
-  // de la cola, del servidor (o su copia guardada), «no hay» (el servidor lo dijo) o
-  // «no se pudo cargar» (sin red y sin copia). Nunca se confunden las dos últimas.
-  const ultimaVez = resolverUltimaVez({
+  // Lo que se sabe ahora de «la última vez» (docs/arquitectura/lectura-offline.md, sección 6).
+  const ultimaVezViva = resolverUltimaVez({
     restaurando, colaCargada, enCola: enColaPrevia,
     porNombre: estadoConsulta(qNombre), porId: estadoConsulta(qUltimo),
   })
+  // Con un ejercicio en curso, la congelada al empezar: la de la sesión anterior (5.3).
+  const ultimaVez: UltimaVez = propio ? propio.ultima_vez : ultimaVezViva
   const lastPeso = ultimaVez.tipo === 'dato' ? ultimaVez.peso : 0
-  const initialized = useRef(false)
-  /** Se inicializó sin saber el peso: se muestra «—» y hay que indicarlo antes de registrar. */
-  const [pesoSinDato, setPesoSinDato] = useState(false)
 
   // Series de aproximación calculadas
   const warmupSets = WARMUP_SETS.map(s => ({
@@ -172,104 +185,108 @@ export default function EjercicioPage() {
     peso: lastPeso > 0 ? roundTo2_5(lastPeso * s.pct) : 0,
   }))
 
-  const currentWarmup = warmupSets[warmupIndex]
-  const currentSet = activeExercise?.sets.find((s) => s.serieNum === currentSerie)
-  const completedCount = activeExercise?.sets.filter((s) => s.completada).length ?? 0
+  const currentWarmup = warmupSets[warmupIndex] ?? warmupSets[warmupSets.length - 1]
+  const currentSet = propio?.series.find((s) => s.serieNum === currentSerie)
+  const completedCount = propio?.series.filter((s) => s.completada).length ?? 0
   const allDone = completedCount >= TOTAL_SERIES
 
+  // Al entrar: se retoma el de esta pantalla (memoria o teléfono) o, si no hay, se empieza de cero
+  // en cuanto se sabe «la última vez». Antes de pintar, para no enseñar la serie 1 un instante.
+  const iniciado = useRef(false)
+  useLayoutEffect(() => {
+    if (!exercise || usuarioId === undefined || iniciado.current) return
+    const st = useWorkoutStore.getState()
+    const f = st.cargar(usuarioId)
+    if (f && esElMismo(f, exercise.id, rutinaIdRuta) && !caducado(f)) { iniciado.current = true; return }
+    if (ultimaVezViva.tipo === 'cargando') return
+    iniciado.current = true
+    st.empezar({
+      usuarioId, rutinaId: rutinaIdRuta, ejercicio: exercise,
+      totalSeries: location.state?.series ?? 4, descansoS: location.state?.descanso ?? 90,
+      rirObjetivo: location.state?.rir_objetivo ?? [], ultimaVez: ultimaVezViva,
+    })
+  }, [exercise, usuarioId, ultimaVezViva.tipo])
+
+  // Restaurado del teléfono: se cruza con la cola (6.1).
   useEffect(() => {
-    if (!exercise || ultimaVez.tipo === 'cargando') return
-    if (!initialized.current) {
-      initialized.current = true
-      stopRestTimer()
-      // Sin red no se espera a los reintentos: se entrena con lo que haya.
-      const conDato = ultimaVez.tipo === 'dato'
-      startExercise(exercise, TOTAL_SERIES, conDato ? ultimaVez.peso : 0, conDato ? ultimaVez.reps : 10, rirObjetivo)
-      setPesoSinDato(ultimaVez.tipo === 'sin-datos')
-    } else if (pesoSinDato && ultimaVez.tipo === 'dato') {
-      // El dato llegó después (volvió la red o despertó el servidor) y aún no has tocado el peso.
-      for (const s of useWorkoutStore.getState().activeExercise?.sets ?? []) {
-        if (!s.completada) updateSet(s.serieNum, { peso: ultimaVez.peso, repeticiones: ultimaVez.reps })
-      }
-      setPesoSinDato(false)
-    }
-  }, [exercise, ultimaVez.tipo, ultimaVez.tipo === 'dato' ? ultimaVez.peso : null])
+    if (propio && !reconciliado && usuarioId !== undefined) void cruzarConLaCola(usuarioId)
+  }, [propio !== null, reconciliado, usuarioId])
+
+  // Mientras la pantalla está montada, `en_pantalla`; al salir dentro de la app, false (D3, D7).
+  const idPropio = propio ? `${propio.ejercicio.id}-${propio.rutina_id}-${propio.iniciado_en}` : null
+  useEffect(() => {
+    if (!idPropio) return
+    useWorkoutStore.getState().entrarEnPantalla()
+    return () => useWorkoutStore.getState().salirDePantalla()
+  }, [idPropio])
+
+  // Empezó sin red y sin copia («peso sin dato»): si llega el dato y aún no has puesto el peso, se
+  // aplica a las series que faltan. En ese estado no hay series efectivas completadas, así que el
+  // dato no puede venir de este ejercicio en curso.
+  useEffect(() => {
+    if (propio?.peso_sin_dato && ultimaVezViva.tipo === 'dato') useWorkoutStore.getState().aplicarDato(ultimaVezViva)
+  }, [propio?.peso_sin_dato, ultimaVezViva.tipo, ultimaVezViva.tipo === 'dato' ? ultimaVezViva.peso : null])
 
   /** Al elegir el peso a mano cuando no había dato: se aplica también a las series que faltan. */
   const cambiarPeso = (v: number) => {
-    if (pesoSinDato) {
-      for (const s of activeExercise?.sets ?? []) if (!s.completada) updateSet(s.serieNum, { peso: v })
-      setPesoSinDato(false)
-    } else {
-      updateSet(currentSerie, { peso: v })
-    }
+    if (pesoSinDato) useWorkoutStore.getState().ponerPesoATodas(v)
+    else useWorkoutStore.getState().actualizarSerie(currentSerie, { peso: v })
   }
 
-  const timerStarted = useRef(false)
-  useEffect(() => {
-    if (restTimerActive) timerStarted.current = true
-  }, [restTimerActive])
+  const volverALaRutina = (completado: boolean) =>
+    navigate(`/rutinas/${propio?.rutina_id || rutinaIdRuta}`, completado ? { state: { ejercicioCompletado: exercise?.id }, replace: true } : { replace: true })
 
-  useEffect(() => {
-    if (!restTimerActive && restSecondsLeft === 0 && timerStarted.current && allDone && phase === 'workout') {
-      timerStarted.current = false
-      navigate(`/rutinas/${location.state?.rutinaId}`, { state: { ejercicioCompletado: exercise?.id }, replace: true })
-    }
-  }, [restTimerActive, restSecondsLeft, allDone, phase])
+  /** Fin (o «Saltar») del descanso. Tras el de la última serie, de vuelta a la rutina. */
+  const terminarDescanso = () => {
+    const tipo = useWorkoutStore.getState().enCurso?.descanso?.tipo
+    useWorkoutStore.getState().finDescanso(WARMUP_SETS.length)
+    if (tipo === 'serie' && allDone) volverALaRutina(true)
+  }
 
-  // Cuando termina el timer de descanso de aproximación, avanza a la siguiente
+  // El descanso acaba por la hora de fin: también si terminó con la app cerrada o en segundo plano.
   useEffect(() => {
-    if (phase === 'warmup' && warmupResting && !restTimerActive && restSecondsLeft === 0 && timerStarted.current) {
-      timerStarted.current = false
-      setWarmupResting(false)
-      const next = warmupIndex + 1
-      if (next < warmupSets.length) {
-        setWarmupIndex(next)
-      } else {
-        setPhase('workout')
-      }
-    }
-  }, [restTimerActive, restSecondsLeft, warmupResting, phase])
+    if (descanso && restSecondsLeft === 0) terminarDescanso()
+  }, [descanso?.fin_en, restSecondsLeft === 0])
 
   const handleCompleteWarmup = () => {
-    setWarmupResting(true)
-    setRestTimer(60)
+    useWorkoutStore.getState().iniciarDescanso('aproximacion', 60)
   }
 
   const handleSkipWarmup = () => {
-    stopRestTimer()
-    setPhase('workout')
+    useWorkoutStore.getState().pasarAEfectivas()
   }
 
-  // La serie se guarda primero en el teléfono (cola en IndexedDB) y se envía en segundo plano:
-  // el descanso arranca y se pasa a la siguiente aunque el servidor esté dormido o no haya red.
+  // La serie se guarda primero en la copia del ejercicio en curso y, en el mismo paso, en la cola
+  // del teléfono con el mismo id_cliente (ejercicio-en-curso.md 6.1); se envía en segundo plano.
   const handleCompleteSet = async () => {
-    if (!currentSet || !exercise || guardando) return
+    if (!propio || !currentSet || !exercise || guardando) return
     if (pesoSinDato) {
       toast('Indica el peso de la serie: sin conexión no hay datos guardados de este ejercicio.', { icon: '⚖️', id: 'peso-sin-dato' })
       return
     }
+    const datos = {
+      ejercicio_id: exercise.id,
+      series: 1,
+      repeticiones: String(currentSet.repeticiones),
+      rir: currentSet.rir,
+      descanso: `${DESCANSO}s`,
+      anotaciones: String(currentSet.peso),
+    }
+    const cuerpo = cuerpoSerie(datos)
+    const idCliente = cuerpo.id_cliente
+    useWorkoutStore.getState().marcarSerie(currentSet.serieNum, cuerpo, exercise.nombre) // copia escrita ya
     setGuardando(true)
-    let idCliente: string
     try {
-      ;({ id_cliente: idCliente } = await registrarSerie(exercise.nombre, {
-        ejercicio_id: exercise.id,
-        series: 1,
-        repeticiones: String(currentSet.repeticiones),
-        rir: currentSet.rir,
-        descanso: `${DESCANSO}s`,
-        anotaciones: String(currentSet.peso),
-      }))
+      await registrarSerie(exercise.nombre, datos, cuerpo)
     } catch {
       // Ni el teléfono ni el servidor pudieron guardarla: no se marca como hecha.
+      useWorkoutStore.getState().deshacerSerie(idCliente)
       toast.error('No se pudo guardar la serie. Inténtalo de nuevo.')
       return
     } finally {
       setGuardando(false)
     }
-    completeSet(currentSerie, idCliente)
-    setRestTimer(DESCANSO)
-    if (currentSerie < TOTAL_SERIES) setTimeout(() => setCurrentSerie((s) => s + 1), 100)
+    useWorkoutStore.getState().confirmarRegistro(idCliente)
 
     // Aviso: si el servidor confirma enseguida, como antes; si no, queda guardada en el teléfono.
     setTimeout(() => {
@@ -292,7 +309,7 @@ export default function EjercicioPage() {
     <div className="min-h-dvh bg-dorfin-bg pb-nav-alto">
       <div className="px-5 pt-cabecera pb-2">
         <button
-          onClick={() => navigate(`/rutinas/${location.state?.rutinaId}`, { replace: true })}
+          onClick={() => volverALaRutina(false)}
           className="flex items-center gap-2 text-dorfin-muted text-sm mb-3"
         >
           <ChevronLeft size={16} /> Volver
@@ -310,7 +327,7 @@ export default function EjercicioPage() {
           </span>
         </div>
 
-        {phase === 'workout' && activeExercise && <EstadoSeries series={activeExercise.sets} />}
+        {phase === 'workout' && propio && <EstadoSeries series={propio.series} registrando={propio.registrando.map((r) => r.cuerpo.id_cliente)} />}
 
         {phase === 'workout' && (
           <div className="flex gap-2 mt-2">
@@ -360,7 +377,7 @@ export default function EjercicioPage() {
 
         {/* ── FASE APROXIMACIÓN ── */}
         <AnimatePresence mode="wait">
-          {phase === 'warmup' && !allDone && (
+          {propio && phase === 'warmup' && !allDone && (
             <motion.div key="warmup" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }}
               className="space-y-4">
 
@@ -451,7 +468,7 @@ export default function EjercicioPage() {
           )}
 
           {/* ── FASE EFECTIVA ── */}
-          {phase === 'workout' && !allDone && currentSet && (
+          {propio && phase === 'workout' && !allDone && currentSet && (
             <motion.div key="workout" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }}
               className="card p-5 space-y-4">
               <div className="text-center">
@@ -461,10 +478,10 @@ export default function EjercicioPage() {
                 </p>
               </div>
               <NumericStepper label="Peso (KG)" value={currentSet.peso} vacio={pesoSinDato} step={2.5} onChange={cambiarPeso} />
-              <NumericStepper label="Repeticiones" value={currentSet.repeticiones} min={1} onChange={(v) => updateSet(currentSerie, { repeticiones: v })} />
+              <NumericStepper label="Repeticiones" value={currentSet.repeticiones} min={1} onChange={(v) => useWorkoutStore.getState().actualizarSerie(currentSerie, { repeticiones: v })} />
               <div>
                 <p className="text-dorfin-muted text-xs font-medium tracking-widest uppercase mb-2">Esfuerzo (RIR)</p>
-                <RIRSelector value={currentSet.rir} onChange={(v) => updateSet(currentSerie, { rir: v })} />
+                <RIRSelector value={currentSet.rir} onChange={(v) => useWorkoutStore.getState().actualizarSerie(currentSerie, { rir: v })} />
               </div>
             </motion.div>
           )}
@@ -472,14 +489,14 @@ export default function EjercicioPage() {
 
         {/* Completado */}
         <AnimatePresence>
-          {allDone && (
+          {propio && allDone && (
             <motion.div initial={{ scale: 0.8, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}
               className="card p-8 text-center border-dorfin-green/40">
               <p className="text-5xl mb-3">🎉</p>
               <h3 className="font-display text-3xl text-dorfin-green mb-2">¡COMPLETADO!</h3>
               <p className="text-dorfin-muted text-sm mb-6">{TOTAL_SERIES} series de {exercise.nombre}</p>
               <button
-                onClick={() => navigate(`/rutinas/${location.state?.rutinaId}`, { state: { ejercicioCompletado: exercise.id }, replace: true })}
+                onClick={() => volverALaRutina(true)}
                 className="btn-primary w-full">
                 Siguiente ejercicio
               </button>
@@ -488,7 +505,7 @@ export default function EjercicioPage() {
         </AnimatePresence>
 
         {/* Botón completar serie efectiva */}
-        {phase === 'workout' && !allDone && (
+        {propio && phase === 'workout' && !allDone && (
           <motion.button whileTap={{ scale: 0.97 }} onClick={handleCompleteSet} disabled={guardando}
             className="btn-primary w-full flex items-center justify-center gap-3 !py-5 !text-lg">
             {guardando
@@ -505,20 +522,7 @@ export default function EjercicioPage() {
           <TemporizadorDescanso
             seconds={restSecondsLeft}
             label={phase === 'warmup' ? 'Descanso aproximación' : 'Descanso'}
-            onStop={() => {
-              stopRestTimer()
-              if (phase === 'warmup') {
-                setWarmupResting(false)
-                const next = warmupIndex + 1
-                if (next < warmupSets.length) {
-                  setWarmupIndex(next)
-                } else {
-                  setPhase('workout')
-                }
-              } else if (allDone) {
-                navigate(`/rutinas/${location.state?.rutinaId}`, { state: { ejercicioCompletado: exercise?.id }, replace: true })
-              }
-            }}
+            onStop={terminarDescanso}
           />
         )}
       </AnimatePresence>

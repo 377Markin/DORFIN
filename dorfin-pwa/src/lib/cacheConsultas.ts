@@ -23,7 +23,7 @@ import { useAuthStore } from '@/lib/stores/authStore'
  * red tras actualizarse quedaría vacía.
  */
 export const VERSION_CACHE = 1
-export const HUELLA_API = '48d01eac03bb'
+export const HUELLA_API = '4f189dc3dd8a'
 
 export const MAX_EDAD_CACHE_MS = 1000 * 60 * 60 * 24 * 30
 

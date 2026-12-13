@@ -129,8 +129,8 @@ describe('1. Render dormido al completar una serie', () => {
       abrirApp()
       await completarPrimeraSerie()
 
-      await waitFor(() => expect(useWorkoutStore.getState().restTimerActive).toBe(true))
-      expect(useWorkoutStore.getState().activeExercise?.sets[0].completada).toBe(true)
+      await waitFor(() => expect(useWorkoutStore.getState().enCurso?.descanso != null).toBe(true))
+      expect(useWorkoutStore.getState().enCurso?.series[0].completada).toBe(true)
       expect(await screen.findByText('S1 ⏳ pendiente')).toBeInTheDocument()
       await waitFor(() => expect(posts.length).toBeGreaterThanOrEqual(2)) // sigue reintentando
       expect(bd).toHaveLength(0)
@@ -250,8 +250,8 @@ describe('6. Fallo total al guardar', () => {
       await completarPrimeraSerie()
       await waitFor(() => expect(posts).toHaveLength(1)) // intentó el envío directo
       await screen.findByText('Completar serie')
-      expect(useWorkoutStore.getState().activeExercise?.sets[0].completada).toBe(false)
-      expect(useWorkoutStore.getState().restTimerActive).toBe(false)
+      expect(useWorkoutStore.getState().enCurso?.series[0].completada).toBe(false)
+      expect(useWorkoutStore.getState().enCurso?.descanso != null).toBe(false)
       await new Promise((r) => setTimeout(r, 50))
       expect(rechazos).toHaveLength(0)
     } finally {
@@ -306,13 +306,15 @@ describe('8. Varias cuentas en el mismo teléfono', () => {
 
 // ── Qué se guarda en el teléfono ──────────────────────────────
 describe('Datos locales durante un entrenamiento', () => {
-  it('localStorage solo guarda credenciales; la serie vive en IndexedDB hasta que el servidor confirma', async () => {
+  it('localStorage solo guarda credenciales y la copia del ejercicio en curso; la serie vive en IndexedDB hasta que el servidor confirma', async () => {
     postHandler = (c) => Promise.reject(sinRed(c))
     abrirApp()
     await completarPrimeraSerie()
     await screen.findByText('S1 ⏳ pendiente')
 
-    expect(Object.keys(localStorage).sort()).toEqual(['access_token', 'dorfin-auth', 'refresh_token'])
+    // La copia del ejercicio en curso (docs/arquitectura/ejercicio-en-curso.md, D1) es estado de
+    // pantalla: la serie que se envía es la de la cola.
+    expect(Object.keys(localStorage).sort()).toEqual(['access_token', 'dorfin-auth', 'dorfin-ejercicio-en-curso-u7', 'refresh_token'])
     expect(await db.series_pendientes.count()).toBe(1)
   })
 })

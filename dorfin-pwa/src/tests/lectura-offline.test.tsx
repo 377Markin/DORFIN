@@ -292,7 +292,7 @@ describe('A. Reabrir sin salida a internet (navigator dice «online»)', () => {
 
     expect(await screen.findByText('102.5KG / 5 REPS / RIR 2')).toBeInTheDocument()
     // Antes: ~39 s de reintentos y luego 0 kg. Ahora se inicializa enseguida con lo guardado.
-    await waitFor(() => expect(useWorkoutStore.getState().activeExercise?.sets[0]).toMatchObject({ peso: 102.5, repeticiones: 5 }))
+    await waitFor(() => expect(useWorkoutStore.getState().enCurso?.series[0]).toMatchObject({ peso: 102.5, repeticiones: 5 }))
     // Las consultas sí lo intentaron y fallaron, pero no sobrescribieron el dato.
     await waitFor(() => expect(peticiones.some((p) => p.includes('/historial'))).toBe(true))
     await waitFor(() => expect(peticiones.some((p) => p.includes('/ultimo/3'))).toBe(true))
@@ -329,13 +329,13 @@ describe('B. Reabrir en modo avión (navigator.onLine === false)', () => {
     fireEvent.click(await screen.findByText('Sentadilla'))
     expect(await screen.findByText('102.5KG / 5 REPS / RIR 2')).toBeInTheDocument()
     fireEvent.click(await screen.findByText('Saltar aproximación'))
-    await waitFor(() => expect(useWorkoutStore.getState().activeExercise).not.toBeNull())
+    await waitFor(() => expect(useWorkoutStore.getState().enCurso).not.toBeNull())
     fireEvent.click(await screen.findByText('Completar serie'))
 
     await waitFor(async () => expect(await db.series_pendientes.count()).toBe(1))
     const [serie] = await db.series_pendientes.toArray()
     expect(serie.cuerpo).toMatchObject({ ejercicio_id: 3, anotaciones: '102.5', repeticiones: '5' })
-    await waitFor(() => expect(useWorkoutStore.getState().restTimerActive).toBe(true))
+    await waitFor(() => expect(useWorkoutStore.getState().enCurso?.descanso != null).toBe(true))
     await enReposo(qc)
     await new Promise((r) => setTimeout(r, 150)) // varios intervalos del sincronizador
     expect(peticiones).toEqual([]) // nada salió a la red
@@ -411,7 +411,7 @@ describe('C. Sin red y sin nada guardado: mensajes honestos', () => {
     expect(await screen.findByText('Sin conexión · no hay datos guardados de este ejercicio')).toBeInTheDocument()
     expect(screen.queryByText(/Sin registro previo/)).not.toBeInTheDocument()
     // Se inicializa al primer fallo, sin los ~39 s de reintentos.
-    await waitFor(() => expect(useWorkoutStore.getState().activeExercise).not.toBeNull())
+    await waitFor(() => expect(useWorkoutStore.getState().enCurso).not.toBeNull())
 
     fireEvent.click(screen.getByText('Saltar aproximación'))
     expect(await screen.findByText('—')).toBeInTheDocument() // no sugiere 0 kg
@@ -425,7 +425,7 @@ describe('C. Sin red y sin nada guardado: mensajes honestos', () => {
     servidorSinRed()
     modoAvion()
     abrirApp(ejercicioDesdeRutina)
-    await waitFor(() => expect(useWorkoutStore.getState().activeExercise).not.toBeNull())
+    await waitFor(() => expect(useWorkoutStore.getState().enCurso).not.toBeNull())
     expect(screen.getByText('Sin conexión · no hay datos guardados de este ejercicio')).toBeInTheDocument()
   })
 
@@ -649,7 +649,7 @@ describe('Coherencia con la cola de series', () => {
     abrirApp(ejercicioDesdeRutina)
     expect(await screen.findByText('105KG / 6 REPS / RIR 1')).toBeInTheDocument()
     expect(screen.getByText('En el teléfono · sin sincronizar')).toBeInTheDocument()
-    await waitFor(() => expect(useWorkoutStore.getState().activeExercise?.sets[0]).toMatchObject({ peso: 105, repeticiones: 6 }))
+    await waitFor(() => expect(useWorkoutStore.getState().enCurso?.series[0]).toMatchObject({ peso: 105, repeticiones: 6 }))
   })
 })
 
@@ -697,8 +697,10 @@ describe('D. Varias aperturas seguidas sin red', () => {
       expect(await screen.findByText('102.5KG / 5 REPS / RIR 2')).toBeInTheDocument()
 
       // Completa una serie (va a la cola) y deja pasar varios intervalos de escritura de la caché.
-      fireEvent.click(await screen.findByText('Saltar aproximación'))
-      await waitFor(() => expect(useWorkoutStore.getState().activeExercise).not.toBeNull())
+      // Desde la 2.ª apertura se retoma el mismo ejercicio, ya en series efectivas
+      // (docs/arquitectura/ejercicio-en-curso.md): no hay aproximación que saltar.
+      await waitFor(() => expect(useWorkoutStore.getState().enCurso).not.toBeNull())
+      if (apertura === 1) fireEvent.click(await screen.findByText('Saltar aproximación'))
       fireEvent.click(await screen.findByText('Completar serie'))
       await waitFor(async () => expect(await db.series_pendientes.count()).toBe(apertura))
       await enReposo(qc) // lo que esta sesión sin red vaya a guardar, ya guardado
@@ -743,10 +745,10 @@ describe('D. Varias aperturas seguidas sin red', () => {
     servidorSinRed()
     modoAvion()
     abrirApp(ejercicioDesdeRutina)
-    await waitFor(() => expect(useWorkoutStore.getState().activeExercise).not.toBeNull())
+    await waitFor(() => expect(useWorkoutStore.getState().enCurso).not.toBeNull())
     expect(screen.queryByText('Sin conexión · no hay datos guardados de este ejercicio')).not.toBeInTheDocument()
     expect(screen.getByText('102.5KG / 5 REPS / RIR 2')).toBeInTheDocument()
-    expect(useWorkoutStore.getState().activeExercise?.sets[0]).toMatchObject({ peso: 102.5, repeticiones: 5 })
+    expect(useWorkoutStore.getState().enCurso?.series[0]).toMatchObject({ peso: 102.5, repeticiones: 5 })
   })
 
   it('D3. Fallo 2: con red solo la lista de rutinas; sin red se llega al ejercicio desde el detalle de la rutina', async () => {
@@ -948,7 +950,7 @@ describe('F. Precarga de todos los ejercicios (GET /rutinas/precarga, sección 1
     abrirApp(ejercicioDesdeRutina)
     expect(await screen.findByText('105KG / 6 REPS / RIR 1')).toBeInTheDocument()
     expect(screen.getByText('En el teléfono · sin sincronizar')).toBeInTheDocument()
-    await waitFor(() => expect(useWorkoutStore.getState().activeExercise?.sets[0]).toMatchObject({ peso: 105, repeticiones: 6 }))
+    await waitFor(() => expect(useWorkoutStore.getState().enCurso?.series[0]).toMatchObject({ peso: 105, repeticiones: 6 }))
   })
 
   it('F5. Se vuelve a pedir después de sincronizar series de la cola', async () => {

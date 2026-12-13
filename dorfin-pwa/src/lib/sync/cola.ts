@@ -54,11 +54,16 @@ export function cuerpoSerie(datos: DatosSerie, ahora: Date = new Date(), idClien
   return { ...datos, fecha: fechaLocal(ahora), id_cliente: idCliente }
 }
 
-export async function encolarSerie(usuarioId: number, nombre: string, datos: DatosSerie): Promise<SeriePendiente> {
+/**
+ * Pone la serie en la cola. Con `cuerpo` (ya construido, p. ej. el que la copia del ejercicio en
+ * curso escribió antes, docs/arquitectura/ejercicio-en-curso.md 6.1) se encola tal cual: mismo
+ * id_cliente y misma fecha.
+ */
+export async function encolarSerie(usuarioId: number, nombre: string, datos: DatosSerie, cuerpo?: CuerpoSerie): Promise<SeriePendiente> {
   const ahora = new Date()
-  const cuerpo = cuerpoSerie(datos, ahora)
+  const c = cuerpo ?? cuerpoSerie(datos, ahora)
   const serie: SeriePendiente = {
-    id_cliente: cuerpo.id_cliente, usuario_id: usuarioId, nombre, cuerpo,
+    id_cliente: c.id_cliente, usuario_id: usuarioId, nombre, cuerpo: c,
     creada_en: ahora.getTime(), intentos: 0, estado: 'pendiente',
   }
   await db.series_pendientes.add(serie)
