@@ -26,6 +26,7 @@ import { cerrarSesionLocal } from '@/lib/hooks'
 import { SincronizadorSeries } from '@/components/shared/SeriesPendientes'
 import { ReanudarAlAbrir } from '@/components/shared/EjercicioAMedias'
 import { DialogoConfirmacion } from '@/components/shared/DialogoConfirmacion'
+import { Avisos } from '@/components/shared/Avisos'
 import EjercicioPage from '@/pages/EjercicioPage'
 import RutinaDetailPage from '@/pages/RutinaDetailPage'
 import HomePage from '@/pages/HomePage'
@@ -102,6 +103,7 @@ function abrirApp(entrada: string | { pathname: string; state: unknown }) {
         <SincronizadorSeries />
         <ReanudarAlAbrir />
         <DialogoConfirmacion />
+        <Avisos />
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/rutinas/:id" element={<RutinaDetailPage />} />
