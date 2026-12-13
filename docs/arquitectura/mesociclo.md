@@ -121,8 +121,17 @@ documento que lo explique. Lo trato como decisión (sección 3).
 
 - `PerfilPage.tsx:261-266` `MesocicloStats`: llama a `useState` **después** de un `return` condicional
   (`if (hist.length < 1) return null`). Si con Perfil abierto el historial pasa de 0 a 1, React lanza
-  «Rendered more hooks than during the previous render» y Perfil deja de verse. **Entra en este PR**
-  (D7), en su propio commit con su prueba.
+  «Rendered more hooks than during the previous render» y Perfil deja de verse. ~~Entra en este PR
+  (D7)~~.
+
+  **Corrección (13-12-2026, al escribir la prueba):** el diagnóstico estaba mal. Con React 18.3.1 ese
+  patrón no rompe Perfil: la rama corta no llama a **ningún** hook, y React solo detecta «menos
+  hooks» si se llamó al menos a uno (`didRenderTooFewHooks = currentHook !== null && …`,
+  `react-dom.development.js:15534`); al volver a tener mediciones, como el render anterior no tenía
+  estado, monta los hooks de nuevo. Comprobado en las dos direcciones (1 → 0 y 0 → 1): ninguna
+  lanza error; solo se reinicia qué semanas se comparan. Sin una prueba que falle con el código
+  anterior, **no se cambia en este PR**. Sigue siendo una infracción de las reglas de los hooks: si
+  alguien añade un hook antes del `return`, sí rompería.
 - Los mesociclos anteriores siguen en Neon pero ninguna pantalla los muestra (`mesociclosApi.list` no
   se usa): ya anotado en perfil.md, 1.4.
 
@@ -220,6 +229,8 @@ validación de D3 no puede rechazarla (3.1).
   `frecuencia_medidas` al constructor.
 - **Peso** (D2, D3): `float` en los dos esquemas; obligatorio al crear y editar, `> 0` y `≤ 400`
   (como `grasa.py:24`). En la respuesta, `Optional[float]` (la columna admite nulos: leer nunca da 500).
+- **Sin meta, duración o frecuencia en el `POST`**: lo que el formulario trae marcado (Hipertrofia,
+  12 semanas, semanal), no 4 semanas, que no es una opción.
 - **Validación** (D3), con un 422 y un mensaje en español en `detail[].msg` (sin el prefijo «Value
   error» de Pydantic):
 
@@ -239,7 +250,6 @@ validación de D3 no puede rechazarla (3.1).
   el peso (vacío, ≤ 0 o > 400) y avisa sin hacer la petición.
 - **Fecha:** `fechaLocal()` en `MesocicloPage.tsx:824`.
 - **Desbloqueo cada 7 días** (D4): semana N se abre el día `7·(N−1)`.
-- **`MesocicloStats`** (1.5): los `useState` antes del `return`.
 
 ### 3.2 Opciones para cada campo
 
@@ -333,12 +343,12 @@ que también falle en el CI, que está en UTC; reloj falso solo para `Date`.
 | Prueba | `main` | Rama |
 |---|---|---|
 | Crear el sábado 12-12-2026 a las 20:00 (`2026-12-13T01:00:00Z`): el `POST` lleva `fecha_inicio: '2026-12-12'` | `'2026-12-13'` | `'2026-12-12'` |
-| Crear y que el servidor responda 422 con un mensaje: se muestra ese mensaje | sin aviso | aviso con el mensaje |
+| Crear (con un peso válido) y que el servidor responda 422 con un mensaje: se muestra ese mensaje | sin aviso | aviso con el mensaje |
 | Crear con el peso vacío: no sale ninguna petición y se avisa | envía 0 | aviso, sin petición |
 | Extender y que el servidor responda 422: se muestra el mensaje | sin aviso | aviso |
+| «Guardar meta» de Perfil y que el `PUT` del mesociclo responda 422: se muestra el mensaje | «Error al actualizar» | el mensaje |
 | Inicio 01-12, hoy 11-12 (día 10, «Sem 2»): la semana 3 dice «En 4d» | semana 3 abierta | «En 4d» |
 | Inicio 01-12, hoy 08-12 (día 7): la semana 2 está abierta (control) | pasa | pasa |
-| `MesocicloStats`: el historial pasa de 0 a 1 medición sin romper | «Rendered more hooks…» | se ve «Progreso del mesociclo» |
 
 `VERSION_CACHE`: no hace falta subirlo. La forma de `mesociclo-activo` no cambia (`peso_inicial` ya
 era `number`; ahora puede traer decimales).
@@ -347,15 +357,18 @@ era `number`; ahora puede traer decimales).
 
 ## 6. Entrega
 
-Rama `fix/mesociclo` desde `main`. Cada arreglo, un commit de prueba (falla) y uno de arreglo:
+Rama `fix/mesociclo` desde `main`. Primero las pruebas (fallan), después cada arreglo:
 
 1. Documento.
-2. Backend: peso `float`, validaciones con mensaje (D2, D3) y `POST` que guarda meta, duración y
-   frecuencia.
-3. PWA: `fechaLocal()` al crear.
-4. PWA: avisos de error al crear, extender y guardar meta; peso comprobado antes de enviar (D1).
-5. PWA: desbloqueo cada 7 días (D4).
-6. PWA: `MesocicloStats` sin hooks después del `return` (D7).
+2. Backend: prueba; peso `float`, validaciones con mensaje (D2, D3) y `POST` que guarda meta,
+   duración y frecuencia (`app/schemas/training.py`, `app/controllers/mesociclos.py`).
+3. PWA: pruebas (7, todas fallan con `main`).
+4. PWA: `fechaLocal()` al crear.
+5. PWA: avisos de error al crear, extender y guardar meta (`src/lib/api/errores.ts`, fuera de los
+   archivos de `HUELLA_API`); peso comprobado antes de enviar (D1).
+6. PWA: desbloqueo cada 7 días (D4).
+
+Resultado: backend 180 pruebas, PWA 310; `npm run build` con `sw.js` y manifiesto.
 
 Un solo PR con «Closes #19», CI en verde, sin fusionar hasta que lo apruebes. **Sin cambios de
 esquema ni de datos.** Orden de despliegue: la PWA nueva con el backend anterior sigue funcionando
@@ -379,4 +392,5 @@ duración y el «Inicio» de hoy (mejor después de las 19:00) y que acepta un p
 5. **D5 — Frecuencia:** en #19 solo se guarda (F1); usarla de verdad queda como propuesta P1.
 6. **D6 — Datos:** resultado en 2.2. No se corrigen; nada de decimales en Neon hasta publicar.
 7. **D7 — Aparte:** incidencia nueva para el peso y la altura enteros del perfil (P3, cambio de
-   esquema). El fallo de `MesocicloStats` entra en este PR, en su propio commit con su prueba.
+   esquema). El fallo de `MesocicloStats` iba a entrar en este PR, pero no se reproduce (1.5): queda
+   fuera hasta que decidas.
