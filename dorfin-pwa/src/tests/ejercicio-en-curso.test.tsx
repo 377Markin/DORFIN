@@ -535,7 +535,8 @@ describe('14-16. Escrituras, copias inválidas y otro ejercicio', () => {
     aSegundoPlano()
     expect(escrituras.length).toBeGreaterThanOrEqual(1)
     expect(escrituras.length).toBeLessThanOrEqual(2)
-    expect(JSON.parse(escrituras[escrituras.length - 1]).series[0].repeticiones).toBeGreaterThan(5)
+    // Mantener pulsado 1 s sube varios pasos (#41: antes solo subía uno, a 6).
+    expect(JSON.parse(escrituras[escrituras.length - 1]).series[0].repeticiones).toBeGreaterThanOrEqual(10)
   })
 
   it('15. Copia corrupta, de otra versión o de otro usuario en la clave: se ignora y se borra', async () => {
@@ -582,5 +583,144 @@ describe('14-16. Escrituras, copias inválidas y otro ejercicio', () => {
     expect(await screen.findByText('Zancada', { selector: 'h3' })).toBeInTheDocument()
     await waitFor(() => expect(leerFoto()).toBeNull())
     expect(screen.queryByText(/Prensa a medias/)).not.toBeInTheDocument()
+  })
+})
+
+// ── Mantener pulsado «+» / «−» (incidencia #41) ────────────────
+const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/** Apunta cada valor que toma la serie 1 (peso o repeticiones) en el ejercicio en curso. */
+function anotarValores(campo: 'peso' | 'repeticiones') {
+  const valores: number[] = []
+  const quitar = useWorkoutStore.subscribe((s) => {
+    const v = s.enCurso?.series[0][campo]
+    if (v !== undefined) valores.push(v)
+  })
+  return { valores, quitar, cambios: () => valores.length }
+}
+
+const serie1 = () => useWorkoutStore.getState().enCurso!.series[0]
+const dosDecimales = (v: number) => Math.round(v * 100) / 100 === v
+
+async function enSerie1() {
+  abrirApp(SENTADILLA_DESDE_RUTINA)
+  await saltarAproximacion()
+  await screen.findByText('Completar serie')
+}
+
+describe('18-25. Mantener pulsado «+» o «−» (#41)', () => {
+  it('18. Peso: mantener «+» 1 s sube varios pasos de 2,5 kg', async () => {
+    await enSerie1()
+    const { valores, quitar } = anotarValores('peso')
+    const mas = await screen.findByRole('button', { name: 'Subir Peso (KG)' })
+    fireEvent.pointerDown(mas)
+    await esperar(1000)
+    fireEvent.pointerUp(mas)
+    quitar()
+    expect(serie1().peso).toBeGreaterThanOrEqual(102.5 + 5 * 2.5)
+    for (const v of valores) expect(((v - 102.5) / 2.5) % 1).toBe(0)
+  })
+
+  it('19. Repeticiones: mantener «−» 1 s baja hasta el mínimo (1) y nunca por debajo', async () => {
+    await enSerie1()
+    const { valores, quitar } = anotarValores('repeticiones')
+    const menos = await screen.findByRole('button', { name: 'Bajar Repeticiones' })
+    fireEvent.pointerDown(menos)
+    await esperar(1000)
+    fireEvent.pointerUp(menos)
+    quitar()
+    expect(serie1().repeticiones).toBe(1)
+    expect(Math.min(...valores)).toBe(1)
+  })
+
+  it('20. Al soltar se detiene', async () => {
+    await enSerie1()
+    const mas = await screen.findByRole('button', { name: 'Subir Repeticiones' })
+    fireEvent.pointerDown(mas)
+    await esperar(600)
+    fireEvent.pointerUp(mas)
+    const alSoltar = serie1().repeticiones
+    expect(alSoltar).toBeGreaterThanOrEqual(8)
+    const { cambios, quitar } = anotarValores('repeticiones')
+    await esperar(500)
+    quitar()
+    expect(cambios()).toBe(0)
+    expect(serie1().repeticiones).toBe(alSoltar)
+  })
+
+  it('21. iOS interrumpe el toque (pointercancel): se detiene', async () => {
+    await enSerie1()
+    const mas = await screen.findByRole('button', { name: 'Subir Repeticiones' })
+    fireEvent.pointerDown(mas)
+    await esperar(600)
+    fireEvent.pointerCancel(mas)
+    expect(serie1().repeticiones).toBeGreaterThanOrEqual(8)
+    const { cambios, quitar } = anotarValores('repeticiones')
+    await esperar(500)
+    quitar()
+    expect(cambios()).toBe(0)
+  })
+
+  it('22. La app pasa a segundo plano con el dedo puesto: se detiene', async () => {
+    await enSerie1()
+    const mas = await screen.findByRole('button', { name: 'Subir Repeticiones' })
+    fireEvent.pointerDown(mas)
+    await esperar(600)
+    aSegundoPlano()
+    expect(serie1().repeticiones).toBeGreaterThanOrEqual(8)
+    const { cambios, quitar } = anotarValores('repeticiones')
+    await esperar(500)
+    quitar()
+    expect(cambios()).toBe(0)
+  })
+
+  it('23. La pantalla se cierra con el dedo puesto: no sigue cambiando el ejercicio', async () => {
+    await enSerie1()
+    const mas = await screen.findByRole('button', { name: 'Subir Repeticiones' })
+    fireEvent.pointerDown(mas)
+    await esperar(600)
+    expect(serie1().repeticiones).toBeGreaterThanOrEqual(8)
+    cleanup()
+    const { cambios, quitar } = anotarValores('repeticiones')
+    await esperar(500)
+    quitar()
+    expect(cambios()).toBe(0)
+  })
+
+  it('24. Peso escrito a mano (33,3): mantener «−» o «+» nunca da más de 2 decimales', async () => {
+    await enSerie1()
+    await ponerPeso('102.5', '33.3')
+    await screen.findByText('33.3', { selector: 'span' })
+    const { valores, quitar } = anotarValores('peso')
+    // En coma flotante, 33,3 − 2,5 = 30.799999999999997.
+    const menos = await screen.findByRole('button', { name: 'Bajar Peso (KG)' })
+    fireEvent.pointerDown(menos)
+    await esperar(1000)
+    fireEvent.pointerUp(menos)
+    expect(serie1().peso).toBeLessThanOrEqual(33.3 - 5 * 2.5)
+    const abajo = serie1().peso
+    const mas = await screen.findByRole('button', { name: 'Subir Peso (KG)' })
+    fireEvent.pointerDown(mas)
+    await esperar(1000)
+    fireEvent.pointerUp(mas)
+    expect(serie1().peso).toBeGreaterThanOrEqual(abajo + 5 * 2.5)
+    quitar()
+    expect(valores.length).toBeGreaterThan(0)
+    for (const v of valores) expect(dosDecimales(v), `valor ${v}`).toBe(true)
+  })
+
+  it('25. Sin peso conocido: mantener «+» pone el valor final en todas las series que faltan', async () => {
+    conRed = false
+    const series = fotoDe().series.map((s) => ({ ...s, peso: 0 }))
+    guardarFoto(fotoDe({ en_pantalla: true, peso_sin_dato: true, ultima_vez: { tipo: 'sin-datos' } as any, series }))
+    abrirApp('/')
+    await waitFor(() => expect(ruta).toBe('/ejercicio/3'))
+    const mas = await screen.findByRole('button', { name: 'Subir Peso (KG)' })
+    fireEvent.pointerDown(mas)
+    await esperar(1000)
+    fireEvent.pointerUp(mas)
+    const pesos = useWorkoutStore.getState().enCurso!.series.map((s) => s.peso)
+    expect(pesos[0]).toBeGreaterThanOrEqual(5 * 2.5)
+    expect(new Set(pesos).size).toBe(1)
   })
 })
