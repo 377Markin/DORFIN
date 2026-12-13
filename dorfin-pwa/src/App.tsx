@@ -10,6 +10,7 @@ import { ProveedorConsultas } from '@/components/shared/ProveedorConsultas'
 import { BarraAvisos } from '@/components/shared/BarraAvisos'
 import { FondoBarraEstado } from '@/components/shared/FondoBarraEstado'
 import { Avisos } from '@/components/shared/Avisos'
+import { ProveedorMovimiento } from '@/components/shared/ProveedorMovimiento'
 import { useConsentStore } from '@/lib/stores/consentStore'
 import { useAuthStore } from '@/lib/stores/authStore'
 
@@ -88,13 +89,15 @@ function AppLayout() {
 export default function App() {
   return (
     <ProveedorConsultas client={queryClient}>
-      <BrowserRouter>
-        <div className="max-w-md mx-auto relative min-h-dvh">
-          <AppLayout />
-        </div>
-        <FondoBarraEstado />
-        <Avisos />
-      </BrowserRouter>
+      <ProveedorMovimiento>
+        <BrowserRouter>
+          <div className="max-w-md mx-auto relative min-h-dvh">
+            <AppLayout />
+          </div>
+          <FondoBarraEstado />
+          <Avisos />
+        </BrowserRouter>
+      </ProveedorMovimiento>
     </ProveedorConsultas>
   )
 }
