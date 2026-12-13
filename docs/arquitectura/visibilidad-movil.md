@@ -1,0 +1,339 @@
+# Visibilidad y alineación en el iPhone (PWA instalada)
+
+**Objetivo:** que DORFIN se lea bien instalada en la pantalla de inicio del iPhone: avisos
+siempre por debajo de la barra de estado, opacos y con buen contraste; franja «Sin conexión» y
+píldora de series pendientes legibles; textos secundarios con contraste AA; tarjetas del
+detalle de rutina alineadas. **No** es el rediseño: se mantiene la estética (morado oscuro y
+verde neón).
+
+**Estado:** aprobado el 12-12-2026 con las decisiones de la sección 7; implementado en la rama
+`fix/visibilidad-movil`.
+
+---
+
+## 0. Cómo se reprodujo
+
+- Playwright 1.x con **Chromium** (Chrome Headless Shell 160), emulando un iPhone 15 Pro
+  (393×852, DPR 3, zonas seguras 59 px arriba y 34 px abajo) y un iPhone SE (375×667, DPR 2,
+  20 px / 0 px). Las zonas seguras se emulan de verdad con
+  `Emulation.setSafeAreaInsetsOverride` (CDP): `env(safe-area-inset-top)` vale 59 px dentro de
+  la página. Modo standalone: `display-mode: standalone` y `navigator.standalone = true`.
+- Como el navegador no dibuja la barra de estado de iOS, el script la **dibuja encima** de la
+  captura (hora, isla dinámica, batería e indicador de inicio, en blanco como hace iOS con
+  `black-translucent`) con una línea discontinua amarilla en el límite de la zona segura.
+- Backend simulado con `page.route` y datos ficticios (usuario «Atleta Prueba», rutina
+  «Torso A» con 6 ejercicios, uno con nombre largo). Las series de la cola se meten en
+  IndexedDB con el mismo módulo `src/lib/db.ts` de la app y se sincronizan con
+  `sincronizarAhora()`, así que el aviso «✓ 3 series sincronizadas» es el real.
+- **Limitación:** WebKit de Playwright no arranca en este equipo (Arch: le faltan ICU 74 y
+  libxml2 de Ubuntu). Chromium no reproduce rarezas propias de Safari (ritmo de animación en
+  modo ahorro, suavizado de texto). Lo que sigue es geometría y color, que no dependen del
+  motor; la comprobación final tiene que hacerse en el iPhone.
+- **No había capturas tuyas:** `~/DORFIN-capturas/` no existía. Las capturas «antes» están en
+  `~/DORFIN-capturas/antes/` (fuera del repositorio), con `medidas.json` (posiciones, colores y
+  transformaciones medidos en cada captura). El script está en
+  `~/DORFIN-capturas/capturar.mjs` para repetirlo en la fase 2.
+
+## 1. Lo que hay hoy en la configuración
+
+| Pieza | Valor | Consecuencia |
+|---|---|---|
+| `index.html` viewport | `width=device-width, initial-scale=1.0, viewport-fit=cover` | Correcto: la web ocupa toda la pantalla, también bajo la barra de estado y el indicador de inicio. |
+| `apple-mobile-web-app-status-bar-style` | `black-translucent` | La barra de estado es **transparente**: iOS pinta hora y batería en blanco **encima** de lo que la web dibuje en los primeros 47–59 px. La web tiene que reservar ese hueco ella misma. |
+| `theme-color` | `#0F0B1E` | iOS lo ignora en standalone con `black-translucent`. Inofensivo. |
+| Manifiesto (`vite.config.ts`) | `display: standalone`, `theme_color`/`background_color` `#0F0B1E` | Correcto. El manifiesto no controla la barra de estado de iOS; eso solo lo hace la meta de `index.html`. |
+| `env(safe-area-inset-*)` | Solo en `IndicadorSinConexion` (arriba) y `IndicadorPendientes` (arriba) | Ni el `Toaster`, ni las cabeceras (`pt-14` fijo = 56 px), ni `BottomNav` lo usan. |
+| `safe-area-pb` en `BottomNav` | La clase **no existe** (ni en `index.css` ni en Tailwind) | `padding-bottom` medido: **0 px**. Los iconos y textos quedan pegados al indicador de inicio. |
+| `backdrop-blur` | Solo en `ConsentModal` (velo del modal) y la etiqueta de zona de `CuerpoDorfinPage` | **Ninguno** afecta a avisos, franja, píldora ni tarjetas. |
+| z-index | franja `z-40`, píldora y `BottomNav` `z-50`, hojas inferiores `z-60/70`, `ModalAyudaMedida` `z-80/90`, `ConsentModal` `z-100/110`, `Toaster` `9999` (por defecto) | La píldora (`z-50`) se monta **encima** de la franja (`z-40`). |
+
+## 2. Causa de cada problema, con evidencia
+
+### 2.1 Avisos sobre la hora y la batería, «borrosos y casi transparentes»
+
+**Causa:** el `<Toaster position="top-center">` de `App.tsx` no tiene `containerStyle`, así
+que react-hot-toast lo coloca a **16 px** del borde superior. Con `black-translucent`, esos
+16 px están dentro de la barra de estado.
+
+- Medido (`medidas.json`, `iphone15pro-1b-aviso-visible`): el aviso ocupa **y = 16–60 px**;
+  la zona segura llega a 59 px. En el iPhone 15 Pro la **isla dinámica** (y ≈ 11–48 px) tapa
+  el centro del texto y la hora se superpone a la izquierda: en la captura solo se lee
+  «✓ … adas». En el iPhone SE (barra de 20 px) el aviso empieza en 16 px y la hora y los
+  iconos se cruzan con su borde superior (`iphonese-1b-aviso-visible.png`).
+- «Borroso»: no hay `backdrop-filter` en el aviso (medido: fondo `rgb(26,21,48)` opaco,
+  opacidad 1). Lo que se ve borroso es la **superposición** de los glifos blancos de iOS sobre
+  el texto del aviso, más la animación de entrada de react-hot-toast (escala 0,6 → 1 y
+  opacidad 0,5 → 1 desde arriba), que transcurre justo detrás de la isla.
+- «Casi transparente»: el fondo del aviso (`#1A1530`) frente al de la página (`#0F0B1E`)
+  tiene un contraste de **1,10:1**, y el borde (`#3A3060`) **1,63:1**. WCAG 1.4.11 pide 3:1
+  para los límites de un componente. El aviso no se distingue de la página: parece que flota
+  sin fondo.
+
+### 2.2 Franja «Sin conexión · datos de hace…» y píldora de pendientes
+
+**Causa:** las dos son `fixed` y se pisan entre sí y con la cabecera de la página, y la
+franja no se distingue del fondo.
+
+- Franja (`IndicadorSinConexion.tsx`): `top: 0` con `padding-top: env(safe-area-inset-top) + 4px`,
+  así que su texto queda en y ≈ 63–80 px, justo debajo de la isla. Texto de **11 px** en
+  `dorfin-muted` sobre `dorfin-card/95`: 5,02:1, pasa AA por poco, pero es el texto más pequeño
+  de la app. El fondo frente a la página: **1,09:1**; además es translúcido (95 %) y deja ver
+  la cabecera de detrás («DORFIN» se transparenta en `iphone15pro-2a-…`).
+- La franja **no empuja el contenido**: tapa la cabecera de la página (título y botón
+  «Historial» de Rutinas).
+- Píldora (`IndicadorPendientes`): `top: 12px + env(safe-area-inset-top)` → medida en
+  **y = 71–101 px**, dentro de la franja (0–84,5 px) y con z-index mayor: **tapa el final del
+  texto de la franja** («datos de hace un mom…»). Su texto amarillo sobre `dorfin-card` sí
+  contrasta (13,3:1), pero su borde `yellow-300/30` frente a la tarjeta da 2,29:1 (< 3:1).
+- En el iPhone SE pasa lo mismo a menor escala (franja 0–45 px, píldora 32–62 px).
+
+### 2.3 «‹ Mis rutinas» y otros textos casi ilegibles
+
+**Causa:** dos cosas distintas.
+
+1. **Posición.** Las cabeceras usan `pt-14` (56 px) fijo. En el iPhone 15 Pro la zona segura
+   mide 59 px: «‹ Mis rutinas» empieza en **y = 56** (medido), 3 px **dentro** de la barra de
+   estado. Y como la barra de estado es transparente y nada pinta debajo, al hacer scroll todo
+   el contenido pasa **por debajo de la hora**: en `iphone15pro-4d-detalle-final-y-nav.png` el
+   título «TORSO A» y la barra de progreso se mezclan con «9:41».
+2. **Color.** «‹ Mis rutinas» es `dorfin-muted` (#8B84A8) de 14 px sobre el fondo: **5,49:1**,
+   pasa AA pero justo, en un enlace de tamaño pequeño y con zona táctil de 20 px de alto (Apple
+   pide 44). Lo que de verdad suspende es `dorfin-faint` (#4A4468), que se usa como color de
+   texto en **159 sitios**:
+
+| Texto | Colores | Contraste | AA |
+|---|---|---|---|
+| Texto del aviso | `#F0EEF8` sobre `#1A1530` | 15,32:1 | ✅ |
+| Fondo del aviso vs página (1.4.11) | `#1A1530` vs `#0F0B1E` | 1,10:1 | ❌ (mín. 3) |
+| Borde del aviso vs página (1.4.11) | `#3A3060` vs `#0F0B1E` | 1,63:1 | ❌ (mín. 3) |
+| Franja sin conexión, 11 px | `muted` sobre `card/95` | 5,02:1 | ✅ por poco |
+| Fondo de la franja vs página | — | 1,09:1 | ❌ (mín. 3) |
+| Píldora pendientes, 12 px | `yellow-300` sobre `card` | 13,34:1 | ✅ |
+| Borde de la píldora | `yellow-300/30` sobre `card` | 2,29:1 | ❌ (mín. 3) |
+| «‹ Mis rutinas», 14 px | `muted` sobre `bg` | 5,49:1 | ✅ por poco |
+| «Pectoral · 4 series», 12 px | `faint` sobre `card` | **1,94:1** | ❌ |
+| Contador «0/6», 12 px | `faint` sobre `bg` | **2,13:1** | ❌ |
+| Etiquetas inactivas de la barra inferior, 10 px | `faint` sobre `card` | **1,94:1** | ❌ |
+| Icono de papelera (1.4.11) | `faint` sobre `card` | 1,94:1 | ❌ (mín. 3) |
+| «esperando conexión» (lista de pendientes) | `faint` sobre `surface` | **1,75:1** | ❌ |
+| «Agregar ejercicio», 16 px | `muted` sobre `card` | 5,00:1 | ✅ |
+| Borde de tarjeta `purple/30` vs página (1.4.11) | — | 1,52:1 | ❌ (mín. 3) |
+| Nombre de ejercicio hecho | `green` sobre `green/5` | 11,89:1 | ✅ |
+
+### 2.4 Tarjetas del detalle de rutina desalineadas y con anchos distintos
+
+**Causa:** la animación de entrada de cada tarjeta (`RutinaDetailPage.tsx`, `motion.div` con
+`initial={{ x: -20, opacity: 0 }}` y `delay: i * 0.05`) **combinada con la clase
+`transition-all`** en el mismo elemento.
+
+- Medido 150 ms después de abrir la rutina (`iphone15pro-4a-detalle-animando.png`): las seis
+  tarjetas están desplazadas en escalera (`translateX` de −1,7 a −17,2 px) y las últimas con
+  opacidad 0,71–0,97. Como todas se desplazan a la izquierda una cantidad distinta, sus bordes
+  derechos quedan a alturas distintas y **parecen de anchos distintos** (el ancho real es el
+  mismo: 353 px).
+- `transition-all` hace que Safari aplique además una transición CSS de 150 ms a **cada**
+  `transform` que framer-motion escribe en cada fotograma: la tarjeta va siempre por detrás de
+  la animación y tarda más en llegar. En el iPhone, con «Ahorro de batería» (fotogramas a
+  30 Hz) o al hacer scroll mientras entra, el efecto escalonado dura lo bastante para verse.
+- En Chromium, al terminar todas quedan alineadas (x = 20, ancho 353, `transform: none`); no
+  he podido reproducir un desalineado **permanente**. Si en tu iPhone se queda torcido después
+  de un par de segundos, mándame una captura: sería otra causa (p. ej. específica de WebKit) y
+  la añadiría aquí antes de tocar código.
+- Lo mismo pasa en `RutinasPage.tsx` (tarjetas de días: `y: 20` + `transition-all`).
+- El contenedor de cada página (`AppLayout`, `motion.div` con `y: 8`) también lleva
+  `transform` mientras anima (~200 ms); medido: vuelve a `none` al terminar, así que no deja
+  los `fixed` de dentro descolocados de forma permanente.
+
+### 2.5 «En general, el blur tapa cosas»
+
+No hay `backdrop-blur` en ninguno de los elementos afectados. La sensación de «blur» la
+producen, juntas:
+
+1. Los glifos blancos de iOS sobre avisos y contenido (barra de estado transparente, nada
+   pinta debajo).
+2. Fondos translúcidos o casi iguales al de la página (franja al 95 %, aviso a 1,10:1,
+   tarjetas hechas con `bg-dorfin-green/5`).
+3. Texto `faint` a ~2:1, que en un OLED con brillo bajo se ve como una mancha.
+4. Animaciones de entrada con opacidad parcial en la lista.
+
+Los dos `backdrop-blur-sm` que existen (velo de `ConsentModal` y etiqueta de zona en
+`CuerpoDorfinPage`) son intencionados y no tapan texto; no propongo tocarlos.
+
+### 2.6 Hallazgo añadido: barra inferior sobre el indicador de inicio
+
+`BottomNav` usa la clase `safe-area-pb`, que no está definida: `padding-bottom` medido 0 px en
+el iPhone 15 Pro. Las etiquetas («Inicio», «Rutinas»…) quedan a ~8 px del indicador de
+inicio, que además captura los toques de esa franja. Si se corrige sin más, la barra crece
+34 px y el `pb-24` de las páginas (96 px) se queda corto, así que van juntos. El temporizador
+de descanso de `EjercicioPage` (`fixed bottom-20`) también quedaría debajo de la barra.
+
+## 3. Corrección propuesta
+
+Todo en el frontend; sin cambios de backend ni de esquema.
+
+### 3.1 Fondo opaco bajo la barra de estado
+
+Nuevo componente `FondoBarraEstado` en `App.tsx`: un `div` `fixed` arriba, alto
+`env(safe-area-inset-top)`, fondo `dorfin-bg` opaco, `z-[55]` (por encima de páginas, franja y
+barra inferior; por debajo de hojas y modales, `z-60+`). El contenido que sube al hacer scroll
+desaparece bajo una banda del color del fondo, en vez de cruzarse con la hora. Mantengo
+`black-translucent` en `index.html`: cambiarlo a `black` obligaría a desinstalar y reinstalar
+la PWA (iOS lee esa meta al instalar) y pintaría la barra de negro puro, no del morado de la
+app.
+
+### 3.2 Avisos (react-hot-toast)
+
+Se extrae la configuración a `src/components/shared/Avisos.tsx`:
+
+- `containerStyle={{ top: 'calc(env(safe-area-inset-top) + 8px)' }}`: el aviso empieza
+  siempre 8 px por debajo de la barra de estado (67 px en el 15 Pro, 28 px en el SE).
+- Fondo **opaco** `dorfin-surface` (#241E3A), texto `dorfin-text` de 15 px y peso 500
+  (15,3:1), **borde de 1 px con contraste ≥ 3:1 frente a la página** (verde neón en los de
+  éxito, `#FF4444` en los de error, `dorfin-purple` #7C5CBF = 3,81:1 en el resto) y sombra
+  `0 8px 24px rgba(0,0,0,.6)` para separarlo del contenido. Sin `backdrop-filter`.
+- Ancho máximo `calc(100vw - 32px)`, y el contenedor con `z-index` por encima del fondo de la
+  barra de estado (el de react-hot-toast, 9999, ya lo es).
+
+### 3.3 Una sola «barra de avisos de la app» para franja y píldora
+
+`IndicadorSinConexion` e `IndicadorPendientes` dejan de ser `fixed` cada uno por su cuenta y
+se colocan dentro de un contenedor común `BarraEstadoApp`:
+
+- `fixed`, `top: env(safe-area-inset-top)` (justo debajo de la barra de estado, nunca dentro),
+  `z-[55]`, `max-w-md` centrado, fondo **opaco** `dorfin-surface` con borde inferior
+  `dorfin-purple` (3,81:1 frente a la página).
+- Una fila: a la izquierda «Sin conexión · datos de hace X» (12 px, `dorfin-text`, icono en
+  amarillo); a la derecha la píldora de pendientes. Sin solaparse; si no cabe, el texto de la
+  franja se trunca con «…», nunca la píldora. El desplegable de pendientes se abre debajo.
+- Borde de la píldora con `yellow-300/60` (≥ 3:1).
+- El contenedor mide su alto con `ResizeObserver` y lo publica en la variable CSS
+  `--alto-barra-avisos` (0 cuando no muestra nada), para que el contenido baje en vez de
+  quedar tapado (3.4).
+- Las pruebas actuales de ambos componentes (`registro-offline`, `lectura-offline`) siguen
+  valiendo: el texto y el comportamiento no cambian, solo dónde se colocan.
+
+### 3.4 Cabeceras y pie respetando las zonas seguras
+
+En `index.css` (capa `components`):
+
+```css
+.pt-cabecera {
+  padding-top: calc(max(3.5rem, env(safe-area-inset-top) + 0.75rem) + var(--alto-barra-avisos, 0px));
+}
+.pb-nav { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
+.safe-area-pb { padding-bottom: env(safe-area-inset-bottom); }
+```
+
+- `pt-cabecera` sustituye a `pt-14`/`pt-12` en las cabeceras de Inicio, Ciclo, Rutinas,
+  detalle de rutina, Ejercicio, Perfil, Cuerpo, Legal, Privacidad y Términos (11 sitios). En
+  pantallas sin isla queda igual que hoy (56 px); en el 15 Pro, 71 px.
+- `pb-nav` sustituye a `pb-24`/`pb-28` en las páginas con barra inferior.
+- `safe-area-pb` pasa a existir: la barra inferior queda por encima del indicador de inicio.
+- El temporizador de descanso pasa de `bottom-20` a
+  `bottom: calc(5rem + env(safe-area-inset-bottom))`.
+- «‹ Mis rutinas» con zona táctil de 44 px de alto (`min-h-11`), mismo aspecto.
+
+### 3.5 Contraste de los grises (tokens de Tailwind)
+
+Cambiar el valor de dos colores en `tailwind.config.js`, sin tocar los 159 usos:
+
+| Token | Hoy | Propuesta | Sobre `bg` | Sobre `card` | Sobre `surface` |
+|---|---|---|---|---|---|
+| `muted` | #8B84A8 | **#A39CC0** | 7,43 | 6,76 | 6,11 |
+| `faint` | #4A4468 | **#8780A8** | 5,23 | 4,76 | 4,30 |
+
+Así todo el texto `faint` sobre el fondo y las tarjetas pasa AA, y se mantienen dos niveles
+de gris distinguibles. Sobre `surface`, `faint` queda en 4,30: en los pocos textos `faint`
+sobre `surface` (lista de pendientes) se usa `muted`. Los bordes de las tarjetas de ejercicio
+pasan de `purple/30` a `purple/60` para que el límite se vea (≥ 3:1 frente a la página).
+
+### 3.6 Animaciones de las listas
+
+- Tarjetas del detalle de rutina y de Rutinas: quitar `transition-all` (queda
+  `transition-colors`, que es lo único que se quería animar con CSS: el cambio a «hecho»).
+- Entrada solo con opacidad y un `y` pequeño (6 px), sin desplazamiento horizontal, y retraso
+  limitado: `delay: Math.min(i, 5) * 0.03`. Ninguna tarjeta queda desplazada respecto a otra
+  más de un instante.
+- `<MotionConfig reducedMotion="user">` en `App.tsx`: con «Reducir movimiento» activado en el
+  iPhone, framer-motion no anima desplazamientos.
+
+### 3.7 Pruebas (vitest) y capturas
+
+Cada corrección lleva una prueba que falla con el código actual:
+
+1. El contenedor de avisos (`[data-rht-toaster]`) tiene `top` con
+   `env(safe-area-inset-top)`, y el aviso tiene fondo opaco (sin canal alfa) y borde.
+2. `BarraEstadoApp`: `top` con `env(safe-area-inset-top)`, fondo opaco, y la píldora y la
+   franja dentro del mismo contenedor (no dos `fixed` superpuestos).
+3. `BottomNav` con `padding-bottom` de la zona segura (`.safe-area-pb` definida en
+   `index.css`).
+4. Contraste: los tokens `text`, `muted` y `faint` frente a `bg` y `card` ≥ 4,5:1 y
+   `border` de componentes ≥ 3:1 (calculado con la fórmula de WCAG a partir de
+   `tailwind.config.js`).
+5. Detalle de rutina: ninguna tarjeta de ejercicio lleva `transition-all` ni empieza con
+   desplazamiento horizontal.
+
+jsdom no evalúa `env()` ni dibuja, así que las pruebas comprueban estilos y clases; la
+geometría la comprueban las capturas «después» (`~/DORFIN-capturas/despues/`, mismo script,
+mismas pantallas), comparando `medidas.json`: aviso con `top ≥ 59` en el 15 Pro, franja y
+píldora sin solaparse, `padding-bottom` de la barra = 34 px, tarjetas con la misma `x`.
+
+## 4. Riesgos
+
+- **Grises más claros en toda la app.** Cambiar `muted` y `faint` afecta a 159 + N textos,
+  placeholders y estados deshabilitados en todas las pantallas. La jerarquía se mantiene
+  (dos niveles), pero el conjunto se verá algo más claro. Si algún texto decorativo debe seguir
+  apagado a propósito, se le pone opacidad en vez de usar `faint`.
+- **El contenido baja cuando aparece la franja.** Al quedarse sin red o tener pendientes, la
+  página se desplaza hacia abajo el alto de la barra (~28 px). Es el precio de que no tape
+  nada.
+- **Más alto ocupado arriba y abajo** en iPhones con isla: 15 px más arriba y 34 px más
+  abajo. Se pierde algo de espacio útil.
+- **Solo probado en Chromium** con zonas seguras emuladas; Safari puede diferir en detalles
+  (animación, redondeo de `env()`). Hay que mirarlo en el iPhone antes de fusionar.
+- **Actualización en el iPhone.** El service worker es `autoUpdate`: la versión nueva entra al
+  reabrir la app (a veces hace falta cerrarla del todo y abrirla dos veces). No hay que
+  reinstalarla porque no se toca la meta de la barra de estado.
+- **Hojas y modales.** Con el fondo de la barra de estado en `z-[55]`, los velos de las hojas
+  (`z-60`) lo cubren, como ahora cubren todo. Varias hojas inferiores no tienen alto máximo
+  (`ModalAyudaMedida`, dos de `MesocicloPage`, `CuerpoDorfinPage`): si su contenido es muy
+  alto podrían subir hasta la barra de estado. No lo he visto en las capturas; si pasa, se les
+  pone `max-h-[85vh]` como a las demás.
+- **Pruebas existentes** que buscan la franja o la píldora por texto o rol siguen valiendo;
+  si alguna depende de la clase `fixed` de cada uno, se ajusta.
+
+## 5. Fuera de alcance (anotado)
+
+- `apple-touch-icon` y pantallas de arranque (`apple-touch-startup-image`): iOS muestra un
+  fondo blanco o negro al abrir; no lo pediste.
+- Modo horizontal (`orientation: portrait` en el manifiesto) y zonas seguras laterales.
+- Revisar el contraste de las pantallas de Ciclo y Cuerpo en detalle: se benefician del cambio
+  de tokens, pero no las he medido una a una.
+
+## 6. Para aprobar
+
+1. ¿Cambio global de `muted` y `faint` (3.5), o prefieres que solo se aclaren los textos de
+   las pantallas afectadas?
+2. ¿Una barra común para franja y píldora que empuja el contenido (3.3), o mantenerlas
+   flotando (sin empujar, pero sin solaparse entre sí)?
+3. ¿Me mandas una captura del problema 4 si las tarjetas se quedan torcidas después de que
+   termine la animación?
+
+## 7. Decisiones (12-12-2026)
+
+1. **Grises:** se cambian en toda la app, pero solo donde son **texto** (o iconos con
+   significado). Lo que es borde, separador, fondo, decoración o estado desactivado a
+   propósito pasa a tokens aparte que conservan los valores anteriores: `apagado` (#4A4468) y
+   `tenue` (#8B84A8).
+2. **Franja y píldora:** juntas en una sola barra, justo debajo de la barra de estado, que
+   empuja el contenido (3.3).
+3. **Tarjetas:** sin `transition-all` y sin desplazamiento horizontal al entrar. La captura del
+   problema 4 casi seguro las cazó a mitad de la animación: no hace falta otra.
+4. Se incluyen también la banda opaca bajo la barra de estado, los avisos 8 px por debajo de
+   la zona segura (opacos, AA), `safe-area-pb` en la barra inferior, «Reducir movimiento» y
+   `max-h-[85vh]` en las hojas inferiores.
+
+**Corrección a la sección 4:** `ModalAyudaMedida` (88dvh) y la hoja de medidas semanales de
+`MesocicloPage` (92dvh) ya tenían un alto máximo en línea. Las que no tenían ninguno eran la
+hoja «¿Cómo funciona?» de `MesocicloPage` y la de `CuerpoDorfinPage`. Las cuatro pasan a
+`max-h-[85vh]` para que se comporten igual.
