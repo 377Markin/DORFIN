@@ -2,6 +2,8 @@ from pydantic import BaseModel
 from typing import Optional, List, Dict, Any
 from uuid import UUID
 
+from app.schemas.ciclo import CicloResponse
+
 
 class TrainingLogCreate(BaseModel):
     ejercicio_id: int
@@ -166,3 +168,5 @@ class PrecargaResponse(BaseModel):
     # Clave: el nombre tal como está guardado. Valor: el último elemento de
     # GET /training-logs/ejercicio/nombre/{nombre}/historial, o null.
     ultimo_por_nombre: Dict[str, Optional[Dict[str, Any]]]
+    # Igual que GET /ciclo (docs/arquitectura/ciclo-entrenamiento.md, 6.3), para tenerlo sin red.
+    ciclo: Optional[CicloResponse] = None

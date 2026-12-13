@@ -185,4 +185,7 @@ def test_numero_fijo_de_consultas_a_la_bd(client, usuario):
     con_doce = consultas()
 
     assert con_doce == con_uno
-    assert con_uno <= 6  # usuario de la sesión + rutinas, ejercicios, catálogo, últimos registros
+    # Usuario de la sesión + rutinas, ejercicios, catálogo, últimos registros, y las vueltas del ciclo
+    # (docs/arquitectura/ciclo-entrenamiento.md). Con días completados, 2 fijas más: sus filas y las
+    # fechas con series de la tira.
+    assert con_uno <= 7

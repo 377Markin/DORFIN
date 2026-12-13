@@ -14,6 +14,7 @@ from app.utils.zona_horaria import hoy_usuario
 from app.models.user import User
 from app.models.rutina_ejercicio import RutinaEjercicio
 from app.models.traininglog import TrainingLog
+from app.services import ciclo as servicio_ciclo
 
 router = APIRouter(prefix="/rutinas", tags=["Rutinas"])
 
@@ -24,12 +25,7 @@ router = APIRouter(prefix="/rutinas", tags=["Rutinas"])
 # cambia nada en la BD.
 
 def _ordenadas(db: Session, usuario_id: int) -> List[Routine]:
-    return (
-        db.query(Routine)
-        .filter(Routine.usuario_id == usuario_id)
-        .order_by(Routine.dia, Routine.id)
-        .all()
-    )
+    return servicio_ciclo.rutinas_en_orden(db, usuario_id)
 
 
 def _renumerar(rutinas: List[Routine]) -> None:
@@ -166,6 +162,8 @@ def precarga(
             str(e.id): (ultimo[e.id].to_dict() if e.id in ultimo else None) for e in ejercicios
         },
         "ultimo_por_nombre": por_nombre,
+        # Igual que GET /ciclo, para tenerlo sin red (docs/arquitectura/ciclo-entrenamiento.md, 6.3).
+        "ciclo": servicio_ciclo.ciclo_actual(db, current_user.id, hoy, rutinas=rutinas),
     }
 
 
@@ -235,6 +233,8 @@ def delete_routine(
     db.delete(routine)
     db.flush()
     _renumerar(_ordenadas(db, current_user.id))  # sin huecos
+    # Si era la única pendiente, la vuelta abierta queda completa (ciclo-entrenamiento.md, 3.2).
+    servicio_ciclo.recalcular_abierta(db, current_user.id)
     db.commit()
 
 
@@ -253,9 +253,18 @@ def completar_rutina(
     if not routine:
         raise HTTPException(status_code=404, detail="Rutina no encontrada")
     routine.completado_fecha = hoy
+    # Versiones de la PWA en caché: también cuenta en la vuelta. Un id por rutina y día:
+    # llamarlo otra vez el mismo día no duplica (docs/arquitectura/ciclo-entrenamiento.md, 6.3).
+    _registrar_compat(db, current_user.id, routine, hoy)
     db.commit()
     db.refresh(routine)
     return _una_con_posicion(db, routine, hoy)
+
+
+def _registrar_compat(db: Session, usuario_id: int, routine: Routine, hoy: date) -> None:
+    id_cliente = f"srv-r{routine.id}-{hoy.isoformat()}"
+    if not servicio_ciclo.buscar(db, usuario_id, id_cliente):
+        servicio_ciclo.registrar(db, usuario_id, routine, hoy, servicio_ciclo.ahora_iso(), id_cliente)
 
 
 @router.post("/{routine_id}/descanso", response_model=RoutineResponse)
@@ -275,28 +284,10 @@ def registrar_descanso(
     if not routine.nombre.lower().strip().__contains__('descanso'):
         raise HTTPException(status_code=400, detail="Esta rutina no es un día de descanso")
     
-    # Guarda un TrainingLog especial con ejercicio_id=0 para que cuente en la racha
-    log_existente = db.query(TrainingLog).filter(
-        TrainingLog.usuario_id == current_user.id,
-        TrainingLog.ejercicio_id == 0,
-        TrainingLog.fecha == hoy,
-    ).first()
-    
-    if not log_existente:
-        log = TrainingLog(
-            usuario_id=current_user.id,
-            ejercicio_id=0,
-            series=0,
-            repeticiones="0",
-            rir=0,
-            descanso="0",
-            fecha=str(hoy),
-            anotaciones="0",
-            nombre_ejercicio="Descanso",
-        )
-        db.add(log)
-    
+    # Registro de descanso (ejercicio_id = 0, cuenta para la racha) y día completado de la vuelta.
+    servicio_ciclo.registrar_log_descanso(db, current_user.id, hoy)
     routine.completado_fecha = hoy
+    _registrar_compat(db, current_user.id, routine, hoy)
     db.commit()
     db.refresh(routine)
     return _una_con_posicion(db, routine, hoy)
