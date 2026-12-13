@@ -3,7 +3,7 @@
 **Objetivo:** que la racha, «Esta semana», «completado hoy», el descanso registrado y la fecha
 de la grasa corporal usen el día del usuario (Colombia), no el del servidor (UTC).
 
-**Estado:** aprobado el 13-12-2026 con las decisiones de la sección 8; implementado en la rama
+**Estado:** aprobado el 12-12-2026 (hora de Colombia) con las decisiones de la sección 8; implementado en la rama
 `fix/zona-horaria` (sección 9).
 
 ---
@@ -168,7 +168,7 @@ America/Bogota y lo comprueba antes, para que también falle en el CI, que está
    arreglo (`Depends(hoy_usuario)`); sin pruebas que lo pidan, los dejaría fuera.
 4. ¿Preparo la consulta de solo lectura de la sección 2.4?
 
-## 8. Decisiones (13-12-2026)
+## 8. Decisiones (12-12-2026)
 
 1. Cabecera inválida o ausente: America/Bogota sin error, **y registrarlo en el log del
    servidor**.
@@ -207,7 +207,7 @@ nuevo.
 - El backend anterior tenía `allow_headers=["*"]` con `allow_credentials=True`. Con esa
   configuración, Starlette responde a la petición previa devolviendo **las cabeceras pedidas**
   (no un `*` literal, que los navegadores no aceptan con credenciales).
-- Comprobado contra **producción** el 13-12-2026: `OPTIONS /training-logs/streak` desde
+- Comprobado contra **producción** el 12-12-2026 (hora de Colombia): `OPTIONS /training-logs/streak` desde
   `https://dorfin.vercel.app` pidiendo `authorization,content-type,x-zona-horaria` → **200**,
   con `access-control-allow-headers: authorization,content-type,x-zona-horaria`.
 - La petición real con la cabecera: el backend anterior la ignora. Ningún endpoint lee
@@ -262,3 +262,23 @@ cada caso sale con su diagnóstico.
 - `TrainingLog.__init__` (fecha por defecto si no llega ninguna) y `BaseModel`
   (`fecha_creacion`) siguen en la fecha del servidor. La PWA siempre envía la fecha de las
   series; `fecha_creacion` no se muestra.
+
+## 10. Después de publicar (12-12-2026, hora de Colombia)
+
+A las 21:40 la racha seguía en 0, con las series del sábado ya sincronizadas. El PR #11 se fusionó
+a las 21:37 y Vercel publicó a las 21:37:30, pero Render tarda varios minutos más. El 0 lo calculó
+el backend anterior (para él ya era domingo) y la PWA lo siguió mostrando: al volver a la app solo
+se volvían a pedir las consultas que habían fallado, no las vencidas. Con el backend nuevo ya
+publicado, la racha mostró 1.
+
+Corregido en la rama `fix/racha-inicio`:
+
+- `src/lib/queryClient.ts`: `refetchOnWindowFocus: true`. Al volver a la app se vuelve a pedir lo
+  vencido (en TanStack, `true` significa «si está vencida»), lo que incluye lo que falló. Lo que no
+  ha vencido no se vuelve a pedir.
+- `HomePage.tsx`: se quita el número de dentro del fuego. Era el mismo campo `racha`, en oscuro
+  encima del contorno del icono: un «1» encima del rizo interior parecía un «0».
+
+Pruebas en `src/tests/racha-inicio.test.tsx`: racha vencida al volver a la app (falla con el código
+anterior), dos controles (lo que no ha vencido no se pide; lo que falló sí) y el número una sola
+vez en la tarjeta (falla con el código anterior).
