@@ -294,3 +294,15 @@ describe('unión del historial', () => {
     expect(unirHistorial(local as never, remoto)).toHaveLength(1)
   })
 })
+
+describe('pantallas', () => {
+  it('Cuerpo de DORFIN y Mesociclo usan el historial sincronizado, no solo el del teléfono', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    for (const pagina of ['CuerpoDorfinPage.tsx', 'MesocicloPage.tsx']) {
+      const texto = readFileSync(resolve(__dirname, '../pages', pagina), 'utf8')
+      expect(texto, pagina).toContain('useGrasaSincronizada()')
+      expect(texto, pagina).not.toContain('useGrasaCorporal()')
+    }
+  })
+})
