@@ -65,8 +65,38 @@ export function alSincronizar(f: Oyente): () => void {
   return () => { oyentes.delete(f) }
 }
 
-/** Sincroniza ya las series del usuario con sesión iniciada. Nunca lanza. */
-export async function sincronizarAhora(): Promise<ResultadoEnvio | null> {
+let enCurso: Promise<ResultadoEnvio | null> | null = null
+let otraVez = false
+
+/**
+ * Sincroniza ya las series del usuario con sesión iniciada. Nunca lanza.
+ *
+ * Una sola a la vez (incidencia #33): el evento online, visibilitychange, el intervalo, el
+ * montaje y cada serie registrada la disparan, y pueden coincidir. Quien llega mientras hay una
+ * en curso se une a ella y pide otra pasada al terminar (por si trajo una serie nueva), salvo si
+ * la sesión ha caducado (como sincronizarSeries y sincronizarCompletados). Los
+ * oyentes reciben un aviso por pasada, solo con lo que envió esa pasada: nunca dos avisos de la
+ * misma serie. Todas las llamadas reciben el resultado de la última pasada.
+ */
+export function sincronizarAhora(): Promise<ResultadoEnvio | null> {
+  if (enCurso) { otraVez = true; return enCurso }
+  enCurso = (async () => {
+    let r: ResultadoEnvio | null
+    do {
+      otraVez = false
+      r = await unaPasada()
+    } while (otraVez && r?.detenida !== 'sesion') // con la credencial rechazada no se insiste
+    return r
+  })().finally(() => { enCurso = null })
+  return enCurso
+}
+
+/** Añade ids a `sincronizadas` sin repetir ninguno. */
+function marcarSincronizadas(ids: string[]) {
+  useColaStore.setState((s) => ({ sincronizadas: [...new Set([...s.sincronizadas, ...ids])] }))
+}
+
+async function unaPasada(): Promise<ResultadoEnvio | null> {
   const uid = usuarioActual()
   // Sin sesión, o el teléfono sabe que no hay red: no se intenta (se hará con el evento online).
   if (uid === undefined || navegadorSinRed()) { await refrescarCola(); return null }
@@ -76,10 +106,8 @@ export async function sincronizarAhora(): Promise<ResultadoEnvio | null> {
     // Los días completados, después de las series (y no con la sesión caducada).
     const dias = series.detenida === 'sesion' ? { enviados: [], detenida: 'sesion' as const } : await sincronizarCompletados(uid)
     const r: ResultadoEnvio = { ...series, detenida: series.detenida ?? dias.detenida, completados: dias.enviados }
-    useColaStore.setState((s) => ({
-      requiereSesion: r.detenida === 'sesion',
-      sincronizadas: [...s.sincronizadas, ...r.enviadas.map((e) => e.id_cliente)],
-    }))
+    useColaStore.setState({ requiereSesion: r.detenida === 'sesion' })
+    marcarSincronizadas(r.enviadas.map((e) => e.id_cliente))
     await refrescarCola()
     if (r.enviadas.length || r.completados.length) oyentes.forEach((f) => f(r))
     return r
@@ -106,7 +134,7 @@ export async function registrarSerie(nombre: string, datos: DatosSerie): Promise
   } catch (errLocal) {
     const cuerpo = cuerpoSerie(datos, new Date(), nuevoIdCliente())
     await apiClient.post('/training-logs/', cuerpo) // si también falla, lanza: no se marca como hecha
-    useColaStore.setState((s) => ({ sincronizadas: [...s.sincronizadas, cuerpo.id_cliente] }))
+    marcarSincronizadas([cuerpo.id_cliente])
     oyentes.forEach((f) => f({ enviadas: [], completados: [] }))
     console.warn('DORFIN: la cola local falló; la serie se envió directamente', errLocal)
     return { id_cliente: cuerpo.id_cliente, enCola: false }
