@@ -259,3 +259,20 @@ Límites que quedan (anteriores a este cambio, no corregidos):
 - SQLite (solo pruebas) reutiliza el id más alto tras borrarlo; PostgreSQL no. Las pruebas
   evitan depender de ello.
 - PostgreSQL `lower` trata bien las mayúsculas acentuadas; SQLite solo las ASCII.
+
+## 8. PR 2 implementado (rama `fix/foto-perfil`)
+
+- **API** (`app/utils/foto_perfil.py`): `PUT /auth/me/foto` con `{"foto": "data:image/…;base64,…"}`.
+  Más de 150 KB (150 × 1024 caracteres de la data URL) → 413. Tipo distinto de JPEG, PNG o
+  WebP (SVG tampoco: puede llevar scripts), base64 inválido o bytes sin la firma del tipo
+  declarado → 400. `DELETE /auth/me/foto` la quita. El `POST` multipart que escribía en el
+  disco de Render ya no existe (405). Sin cambios de esquema.
+- **PWA** (`src/lib/fotoPerfil.ts`): `prepararFoto` recorta el cuadrado central, lo reduce a
+  256 × 256 y lo exporta en JPEG con calidad 0,85; si no cabe en 150 KB, baja a 0,7, 0,55 y
+  0,4, y si aun así no cabe, falla sin enviar nada. `fotoVisible` solo acepta data URL de
+  JPEG, PNG o WebP: las rutas `/static/…` que ya hay en Neon se ven como «sin foto». El input
+  se vacía tras cada elección, así que el mismo archivo se puede volver a elegir. Sin conexión
+  no se intenta subir.
+- **Orden de despliegue**: la PWA nueva usa `PUT` y la API vieja solo tiene `POST`, y al
+  revés pasa lo mismo. Hasta que Render publique, subir una foto da «Error al subir la foto»;
+  no se pierde nada.
