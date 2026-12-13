@@ -19,9 +19,11 @@ class Routine(BaseModel, Base):
         self.nombre = nombre
         self.dia = dia
 
-    def to_dict(self, hoy=None):
+    def to_dict(self, hoy=None, posicion=None, n=None):
         """hoy: fecha de hoy en la zona del usuario (docs/arquitectura/zona-horaria.md).
-        Sin ella, la de America/Bogota; nunca la del servidor (UTC)."""
+        Sin ella, la de America/Bogota; nunca la del servidor (UTC).
+        posicion y n: lugar en el ciclo y número de rutinas del usuario
+        (docs/arquitectura/ciclo-entrenamiento.md, sección 4); los calcula routines.py."""
         if hoy is None:
             from app.utils.zona_horaria import hoy_por_defecto
             hoy = hoy_por_defecto()
@@ -32,4 +34,6 @@ class Routine(BaseModel, Base):
             "dia": self.dia,
             "fecha_creacion": str(self.fecha_creacion) if self.fecha_creacion else None,
             "completado_hoy": self.completado_fecha == hoy,
+            "posicion": posicion,
+            "n": n,
         }
