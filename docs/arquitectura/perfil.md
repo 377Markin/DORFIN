@@ -445,6 +445,9 @@ existen).
   `null`; `creada_en` `null` o ISO 8601 con hora y zona (`Z` o desfase), como mucho 40
   caracteres; `grasa` entre 1 y 75; `peso` entre 0 y 400 (0 = el teléfono no tenía peso);
   `medidas` con como mucho 60 claves de ≤ 40 caracteres y valores numéricos entre 0 y 400.
+  Añadido al implementar (no estaba en el diseño): `margen_error` y `confianza` entre 0 y 100;
+  masas entre 0 y 400; `categoria` ≤ 60 caracteres; `fecha_original` ≤ 64; sin `NaN` ni
+  infinitos. Si otro envío guarda las mismas a la vez, se reintenta hasta 3 veces y después 409.
 - `DELETE /auth/me` también borrará las mediciones del usuario. Las demás tablas siguen
   igual: hoy borrar la cuenta tampoco borra registros ni mesociclos. Es un pendiente aparte
   que solo anoto.

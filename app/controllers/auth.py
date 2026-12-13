@@ -13,6 +13,7 @@ from app.schemas.auth import (
     TokenResponse, RefreshRequest, UserResponse
 )
 from app.models.user import User
+from app.models.medicion_grasa import MedicionGrasa
 from app.utils.jwt import (
     hash_password, verify_password,
     create_access_token, create_refresh_token, decode_token
@@ -182,6 +183,10 @@ def delete_me(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    # Sus mediciones de grasa se van con la cuenta (perfil.md, 9.3). Registros y mesociclos
+    # siguen como antes: es un pendiente aparte.
+    db.query(MedicionGrasa).filter(MedicionGrasa.usuario_id == current_user.id).delete(
+        synchronize_session=False)
     db.delete(current_user)
     db.commit()
     return {"message": "Cuenta eliminada"}

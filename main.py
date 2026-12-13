@@ -15,6 +15,7 @@ from app.controllers.routines import router as routines_router
 from app.controllers.mesociclos import router as mesos_router
 from app.controllers.exercises import router as exercises_router
 from app.controllers.rutina_ejercicios import router as rutina_ejercicios_router
+from app.controllers.mediciones_grasa import router as mediciones_grasa_router
 
 # Crear todas las tablas al iniciar
 Base.metadata.create_all(engine)
@@ -69,6 +70,7 @@ app.include_router(routines_router)
 app.include_router(mesos_router)
 app.include_router(exercises_router)
 app.include_router(rutina_ejercicios_router)
+app.include_router(mediciones_grasa_router)
 
 
 @app.get("/", tags=["Health"])
