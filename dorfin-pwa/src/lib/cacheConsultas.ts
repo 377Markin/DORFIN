@@ -164,9 +164,11 @@ export function crearPersister(usuarioId: number): Persister {
   let temporizador: ReturnType<typeof setTimeout> | null = null
   // Las escrituras de este persister van en fila (además, la transacción las aísla de otras).
   let cola: Promise<void> = Promise.resolve()
+  // Escrituras en la fila que aún no han terminado (puede haber varias encadenadas).
+  let enCurso = 0
 
   const sinPendientes = () => {
-    if (!temporizador && !pendiente) conGuardadoPendiente.delete(terminarYa)
+    if (!temporizador && !pendiente && enCurso === 0) conGuardadoPendiente.delete(terminarYa)
   }
 
   const escribir = () => {
@@ -175,7 +177,8 @@ export function crearPersister(usuarioId: number): Persister {
     pendiente = null
     // Si la sesión se cerró entretanto, no se vuelve a escribir lo que se acaba de borrar.
     if (!cliente || usuarioConSesion() !== usuarioId) { sinPendientes(); return }
-    cola = cola.then(() => guardarCombinando(usuarioId, cliente)).then(sinPendientes)
+    enCurso++
+    cola = cola.then(() => guardarCombinando(usuarioId, cliente)).then(() => { enCurso--; sinPendientes() })
   }
 
   /** Para vaciarGuardados: el guardado programado, ahora; y espera a la fila de escrituras. */
