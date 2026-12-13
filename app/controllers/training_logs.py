@@ -15,6 +15,7 @@ from app.models.exercise import Exercise
 from app.models.rutina_ejercicio import RutinaEjercicio
 from app.models.routine import Routine
 from app.utils.deps import get_db, get_current_user
+from app.utils.zona_horaria import hoy_usuario
 from app.models.user import User
 
 router = APIRouter(prefix="/training-logs", tags=["Training Logs"])
@@ -117,31 +118,36 @@ def create_log(
 def get_streak(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    today: date = Depends(hoy_usuario),
 ):
-    today = date.today()
+    # «Hoy» y «esta semana» en la zona del usuario, no en la del servidor (UTC):
+    # docs/arquitectura/zona-horaria.md.
     start_of_week = today - timedelta(days=today.weekday())
     week_days = [start_of_week + timedelta(days=i) for i in range(7)]
     day_labels = ["L", "M", "M", "J", "V", "S", "D"]
 
     cutoff = today - timedelta(days=90)
+    # Consulta de la columna (tipada): func.distinct() devolvía cadenas con SQLite.
     log_dates_raw = (
-        db.query(func.distinct(TrainingLog.fecha))
+        db.query(TrainingLog.fecha)
         .filter(
             TrainingLog.usuario_id == current_user.id,
             TrainingLog.fecha >= cutoff,
         )
+        .distinct()
         .all()
     )
-    log_dates = {r[0] for r in log_dates_raw if r[0] is not None}
+    log_dates = {
+        r[0] if isinstance(r[0], date) else date.fromisoformat(str(r[0]))
+        for r in log_dates_raw if r[0] is not None
+    }
 
+    # Si hoy aún no hay series, la racha sigue viva y se cuenta desde ayer.
+    check = today if today in log_dates else today - timedelta(days=1)
     streak = 0
-    check = today
-    while check in log_dates or (check == today and today not in log_dates):
-        if check in log_dates:
-            streak += 1
-            check -= timedelta(days=1)
-        else:
-            break
+    while check in log_dates:
+        streak += 1
+        check -= timedelta(days=1)
 
     dias_completados = [
         DiaCompletado(dia=day_labels[i], completado=(d in log_dates))
@@ -154,8 +160,8 @@ def get_streak(
 def get_stats(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    today: date = Depends(hoy_usuario),
 ):
-    today = date.today()
     start_of_month = today.replace(day=1)
 
     all_logs = (

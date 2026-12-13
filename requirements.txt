@@ -11,3 +11,4 @@ requests==2.32.3
 google-auth==2.35.0
 resend
 slowapi==0.1.9
+tzdata==2026.6
