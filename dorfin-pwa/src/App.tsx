@@ -10,6 +10,7 @@ import { ProveedorConsultas } from '@/components/shared/ProveedorConsultas'
 import { BarraAvisos } from '@/components/shared/BarraAvisos'
 import { FondoBarraEstado } from '@/components/shared/FondoBarraEstado'
 import { Avisos } from '@/components/shared/Avisos'
+import { DialogoConfirmacion } from '@/components/shared/DialogoConfirmacion'
 import { ProveedorMovimiento } from '@/components/shared/ProveedorMovimiento'
 import { useConsentStore } from '@/lib/stores/consentStore'
 import { useAuthStore } from '@/lib/stores/authStore'
@@ -96,6 +97,8 @@ export default function App() {
           </div>
           <FondoBarraEstado />
           <Avisos />
+          {/* Avisos de confirmación (confirmar(), docs/arquitectura/dialogos-confirmacion.md) */}
+          <DialogoConfirmacion />
         </BrowserRouter>
       </ProveedorMovimiento>
     </ProveedorConsultas>
