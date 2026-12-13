@@ -80,14 +80,23 @@ class _Tramo:
         self.contadas[f.rutina_id] = f
 
 
+def _se_queda_tras_el_cierre(f: DiaCompletado, contadas: Dict[int, DiaCompletado], fin: date) -> bool:
+    """Tras un cierre «completa», lo del mismo día que ya estaba hecho se queda en la vuelta cerrada:
+    un descanso de más o el mismo entreno en la misma fecha. Un entreno hecho en otra fecha no:
+    es una repetición (regla 5) y abre la vuelta siguiente."""
+    previa = contadas.get(f.rutina_id)
+    if f.fecha != fin or previa is None:
+        return False
+    return f.tipo == DESCANSO or previa.fecha == f.fecha
+
+
 def _tramos(filas: List[DiaCompletado], ids_rutinas: set) -> List[_Tramo]:
     """Parte los días completados (vigentes) en vueltas aplicando las reglas 4, 5 y 6."""
     tramos = [_Tramo()]
     for f in sorted(filas, key=_clave):
         t = tramos[-1]
         if t.cierre == "completa":
-            # Lo del mismo día del cierre que ya estaba hecho (p. ej. un descanso de más) se queda.
-            if f.fecha == t.fin and f.rutina_id in t.contadas:
+            if _se_queda_tras_el_cierre(f, t.contadas, t.fin):
                 t.filas.append(f)
                 continue
             t = _Tramo()
@@ -197,15 +206,27 @@ def registrar(db: Session, usuario_id: int, rutina: Routine, fecha: date, moment
         nombre_rutina=rutina.nombre, tipo=tipo_de(rutina), fecha=fecha, momento=momento,
     )
     vueltas = _vueltas(db, usuario_id)
+    cerradas = [v for v in vueltas if v.fin is not None]
 
     # 1. Fecha dentro de una vuelta cerrada (subida tardía): a esa vuelta, sin recalcularla.
+    destino = None
     for k, v in enumerate(vueltas):
         siguiente = vueltas[k + 1].inicio if k + 1 < len(vueltas) else None
         if (v.fin is not None and fecha <= v.fin and (fecha >= v.inicio or k == 0)
                 and (siguiente is None or fecha < siguiente)):
-            fila.vuelta = v.numero
-            db.add(fila)
+            destino = v
             break
+    # Excepción: el día del cierre «completa» de la última vuelta cerrada, un entreno ya hecho en
+    # ella en otra fecha es una repetición (regla 5): va a la vuelta siguiente (paso 2).
+    if (destino is not None and destino is cerradas[-1] and destino.cerrada_por == "completa"
+            and fecha == destino.fin and fila.tipo == ENTRENO):
+        previa = _contadas(_vigentes(db, usuario_id, [destino.numero])).get(rutina.id)
+        if previa is not None and previa.fecha != fecha:
+            destino = None
+
+    if destino is not None:
+        fila.vuelta = destino.numero
+        db.add(fila)
     else:
         # 2. A la vuelta abierta (o a una nueva), que se recorre otra vez entera.
         if vueltas and vueltas[-1].fin is None:
