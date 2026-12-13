@@ -18,6 +18,7 @@ from app.utils.jwt import (
     create_access_token, create_refresh_token, decode_token
 )
 from app.utils.deps import get_db, get_current_user
+from app.utils.foto_perfil import FotoDemasiadoGrande, FotoNoValida, validar_foto
 
 router = APIRouter(prefix="/auth", tags=["Autenticación"])
 
@@ -186,33 +187,35 @@ def delete_me(
     return {"message": "Cuenta eliminada"}
 
 
-@router.post("/me/foto")
-async def upload_foto(
-    request: Request,
+class FotoRequest(PydanticBase):
+    foto: str
+
+
+@router.put("/me/foto")
+def subir_foto(
+    body: FotoRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    from fastapi import UploadFile, File
-    import shutil, uuid, pathlib
-
-    form = await request.form()
-    file = form.get("file")
-    if not file:
-        raise HTTPException(status_code=400, detail="No se envió ningún archivo")
-
-    ext = pathlib.Path(file.filename).suffix.lower()
-    if ext not in {".jpg", ".jpeg", ".png", ".webp"}:
-        raise HTTPException(status_code=400, detail="Formato no permitido")
-
-    filename = f"fotos/{current_user.id}_{uuid.uuid4().hex}{ext}"
-    pathlib.Path("fotos").mkdir(exist_ok=True)
-
-    with open(filename, "wb") as f:
-        shutil.copyfileobj(file.file, f)
-
-    current_user.foto_url = f"/static/{filename}"
+    """Guarda la foto (data URL ya recortada por el teléfono) en users.foto_url."""
+    try:
+        current_user.foto_url = validar_foto(body.foto)
+    except FotoDemasiadoGrande as e:
+        raise HTTPException(status_code=413, detail=str(e))
+    except FotoNoValida as e:
+        raise HTTPException(status_code=400, detail=str(e))
     db.commit()
     return {"foto_url": current_user.foto_url}
+
+
+@router.delete("/me/foto")
+def quitar_foto(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    current_user.foto_url = None
+    db.commit()
+    return {"foto_url": None}
 
 
 # ── Password Reset ────────────────────────────────────────────
