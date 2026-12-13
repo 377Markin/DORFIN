@@ -28,7 +28,8 @@ function rellenar(qc: QueryClient, clave: QueryKey, valor: unknown, updatedAt: n
 /**
  * Coloca la precarga en las claves de las pantallas. `updatedAt` = hora de la respuesta.
  * Claves (el id de la ruta es texto; el del ejercicio, número):
- *   ['routine', '1'], ['rutina-ejercicios', '1'], ['ultimo-log', 3], ['ultimo-log-nombre', 'Sentadilla'].
+ *   ['routine', '1'], ['rutina-ejercicios', '1'], ['ultimo-log', 3], ['ultimo-log-nombre', 'Sentadilla'],
+ *   ['ciclo'].
  * Devuelve cuántas claves se rellenaron.
  */
 export function aplicarPrecarga(qc: QueryClient, p: PrecargaResponse, updatedAt: number): number {
@@ -44,5 +45,7 @@ export function aplicarPrecarga(qc: QueryClient, p: PrecargaResponse, updatedAt:
   for (const [nombre, log] of Object.entries(p.ultimo_por_nombre ?? {})) {
     if (rellenar(qc, ['ultimo-log-nombre', nombre], log, updatedAt)) n++
   }
+  // La vuelta del ciclo (docs/arquitectura/ciclo-entrenamiento.md, 6.3): sin red, Rutinas la tiene.
+  if (p.ciclo && rellenar(qc, ['ciclo'], p.ciclo, updatedAt)) n++
   return n
 }

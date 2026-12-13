@@ -8,7 +8,7 @@ import type {
   TrainingLog, TrainingLogCreate,
   Exercise, Routine, RoutineCreate,
   Mesociclo, MesocicloCreate,
-  UserStats, StreakData, MedicionGrasaApi,
+  UserStats, StreakData, MedicionGrasaApi, Ciclo,
 } from '@/types'
 
 // ── Training Logs ────────────────────────────────────────────
@@ -236,6 +236,27 @@ export interface PrecargaResponse {
   ultimo_por_ejercicio: Record<string, TrainingLog | null>
   /** Clave: el nombre tal como está guardado; valor: el último del historial por nombre o null. */
   ultimo_por_nombre: Record<string, LogResumen | null>
+  /** Igual que GET /ciclo (backend con el ciclo por vueltas; el anterior no lo trae). */
+  ciclo?: Ciclo
+}
+
+// ── Ciclo por vueltas (docs/arquitectura/ciclo-entrenamiento.md, 6.3) ─
+// Completar un día no se llama desde aquí: va por la cola del teléfono (src/lib/sync/completados.ts).
+export const cicloApi = {
+  /** null solo ante 404: un backend sin el ciclo por vueltas. */
+  get: async (): Promise<Ciclo | null> => {
+    try {
+      const { data } = await apiClient.get<Ciclo>('/ciclo')
+      return data
+    } catch (e) {
+      if (es404(e)) return null
+      throw e
+    }
+  },
+  /** Desmarcar algo ya subido. Exige conexión (decisión B). */
+  desmarcar: async (idCliente: string): Promise<void> => {
+    await apiClient.delete(`/ciclo/completados/${encodeURIComponent(idCliente)}`)
+  },
 }
 
 // ── Grasa corporal (docs/arquitectura/perfil.md, 9.3) ────────

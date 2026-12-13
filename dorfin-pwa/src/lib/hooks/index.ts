@@ -1,3 +1,4 @@
+import { useEffect, useMemo } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
@@ -11,6 +12,9 @@ import { invalidarPrecarga } from '@/lib/precarga'
 import { fechaLocal, nuevoIdCliente } from '@/lib/sync/cola'
 import { claveHistorialGrasa, sincronizarGrasa, unirHistorial } from '@/lib/grasaServidor'
 import { shouldRetryQuery } from '@/lib/queryClient'
+import { cicloApi } from '@/lib/api'
+import { combinarCiclo, migrarMarcasLocales } from '@/lib/ciclo'
+import { refrescarCola, useColaStore } from '@/lib/sync'
 
 /**
  * Cierra la sesión en el teléfono: credenciales, memoria y la caché guardada del usuario.
@@ -132,6 +136,37 @@ export function useRoutines() {
     queryFn: () => routinesApi.list(),
     staleTime: 1000 * 60 * 5,
   })
+}
+
+// ── Ciclo por vueltas (docs/arquitectura/ciclo-entrenamiento.md, 7) ────
+export function useCiclo() {
+  return useQuery({
+    queryKey: ['ciclo'],
+    queryFn: () => cicloApi.get(),
+    staleTime: 1000 * 60,
+  })
+}
+
+/**
+ * La vuelta que se ve: la del servidor (o su copia guardada) + lo pendiente de la cola del
+ * teléfono, con las mismas reglas. Con la vuelta ya conocida, pasa las marcas locales a su clave.
+ */
+export function useVistaCiclo() {
+  const usuarioId = useAuthStore((s) => (s.isAuthenticated ? s.user?.id : undefined))
+  const { data: ciclo } = useCiclo()
+  const { data: rutinas } = useRoutines()
+  const cola = useColaStore((s) => s.completados)
+  const hoy = fechaLocal()
+  const vista = useMemo(
+    () => combinarCiclo(ciclo, rutinas ?? [], cola.filter((c) => c.usuario_id === usuarioId), hoy),
+    [ciclo, rutinas, cola, usuarioId, hoy],
+  )
+  const conocida = ciclo !== undefined
+  useEffect(() => {
+    if (conocida && usuarioId !== undefined) migrarMarcasLocales(usuarioId, vista.numero)
+  }, [conocida, usuarioId, vista.numero])
+  useEffect(() => { void refrescarCola() }, [usuarioId])
+  return { vista, conocida }
 }
 
 export function useCreateRoutine() {
