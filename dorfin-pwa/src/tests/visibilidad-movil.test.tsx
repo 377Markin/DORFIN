@@ -5,15 +5,27 @@
  * geometría real (dónde cae cada cosa con la isla y el indicador de inicio) la comprueban
  * las capturas «antes/después» hechas con Playwright fuera del repositorio.
  */
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeAll } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { resolve, join } from 'node:path'
-import { render, screen } from '@testing-library/react'
+import { render, screen, act, cleanup } from '@testing-library/react'
+import toast from 'react-hot-toast'
 import { MemoryRouter } from 'react-router-dom'
 import { pathToFileURL } from 'node:url'
 import { COLORES } from '@/lib/colores'
 import { BottomNav } from '@/components/shared/BottomNav'
 import { FondoBarraEstado } from '@/components/shared/FondoBarraEstado'
+import { Avisos, ESTILO_CONTENEDOR_AVISOS } from '@/components/shared/Avisos'
+
+// jsdom no trae matchMedia (react-hot-toast y framer-motion lo consultan para «Reducir movimiento»).
+let reducirMovimiento = false
+beforeAll(() => {
+  window.matchMedia = ((q: string) => ({
+    matches: q.includes('prefers-reduced-motion') ? reducirMovimiento : false,
+    media: q, onchange: null,
+    addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia
+})
 
 const SRC = resolve(__dirname, '..')
 const leer = (ruta: string) => readFileSync(join(SRC, ruta), 'utf8')
@@ -104,4 +116,41 @@ describe('2. Zonas seguras (sección 3.1 y 3.4)', () => {
     expect(banda).toHaveClass('fixed', 'top-0', 'bg-dorfin-bg', 'h-[env(safe-area-inset-top)]')
     expect(banda.className).not.toMatch(/bg-dorfin-bg\/|backdrop/)
   })
+})
+
+describe('3. Avisos (sección 3.2)', () => {
+  /** Opaco: rgb(...) o #rrggbb, nunca rgba con alfa < 1 ni transparent. */
+  const esOpaco = (color: string) => /^(#[0-9a-f]{6}|rgb\(\d+, \d+, \d+\))$/i.test(color)
+
+  async function mostrar(tipo: 'success' | 'error' | 'blank', texto: string) {
+    render(<Avisos />)
+    act(() => { if (tipo === 'blank') toast(texto); else toast[tipo](texto) })
+    const mensaje = await screen.findByText(texto)
+    return mensaje.parentElement as HTMLElement // la «barra» del aviso, con su estilo
+  }
+
+  it('el contenedor se coloca 8 px por debajo de la zona segura superior, no a 16 px del borde', () => {
+    expect(ESTILO_CONTENEDOR_AVISOS.top).toBe('calc(env(safe-area-inset-top) + 8px)')
+    render(<Avisos />)
+    const contenedor = document.querySelector('[data-rht-toaster]') as HTMLElement
+    // jsdom descarta env(); lo que importa es que ya no quede el 16px por defecto.
+    expect(contenedor.style.top).not.toBe('16px')
+    // Por encima de la banda de la barra de estado y de la barra de avisos (z-55/56).
+    expect(Number(contenedor.style.zIndex)).toBeGreaterThan(56)
+    cleanup()
+  })
+
+  for (const [tipo, borde] of [['success', 'rgb(57, 255, 20)'], ['error', 'rgb(255, 68, 68)'], ['blank', 'rgb(124, 92, 191)']] as const) {
+    it(`aviso «${tipo}»: fondo opaco, texto claro, borde visible y sin blur`, async () => {
+      const barra = await mostrar(tipo, `aviso ${tipo}`)
+      expect(esOpaco(barra.style.background), barra.style.background).toBe(true)
+      expect(barra.style.background).toBe('rgb(36, 30, 58)')
+      expect(barra.style.color).toBe('rgb(240, 238, 248)')
+      expect(barra.style.border).toBe(`1px solid ${borde}`)
+      expect(barra.style.backdropFilter ?? '').toBe('')
+      expect(contraste('#F0EEF8', COLORES.surface)).toBeGreaterThanOrEqual(4.5)
+      cleanup()
+      act(() => toast.remove())
+    })
+  }
 })

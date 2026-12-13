@@ -1,6 +1,5 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { createQueryClient } from '@/lib/queryClient'
-import { Toaster } from 'react-hot-toast'
 import { motion, AnimatePresence } from 'framer-motion'
 
 import { BottomNav } from '@/components/shared/BottomNav'
@@ -10,6 +9,7 @@ import { SincronizadorSeries, IndicadorPendientes } from '@/components/shared/Se
 import { ProveedorConsultas } from '@/components/shared/ProveedorConsultas'
 import { IndicadorSinConexion } from '@/components/shared/IndicadorSinConexion'
 import { FondoBarraEstado } from '@/components/shared/FondoBarraEstado'
+import { Avisos } from '@/components/shared/Avisos'
 import { useConsentStore } from '@/lib/stores/consentStore'
 import { useAuthStore } from '@/lib/stores/authStore'
 
@@ -94,25 +94,7 @@ export default function App() {
           <AppLayout />
         </div>
         <FondoBarraEstado />
-        <Toaster
-          position="top-center"
-          toastOptions={{
-            style: {
-              background: '#1A1530',
-              color: '#F0EEF8',
-              border: '1px solid #3A3060',
-              borderRadius: '12px',
-              fontFamily: 'DM Sans, sans-serif',
-              fontSize: '14px',
-            },
-            success: {
-              iconTheme: { primary: '#39FF14', secondary: '#0F0B1E' },
-            },
-            error: {
-              iconTheme: { primary: '#FF4444', secondary: '#0F0B1E' },
-            },
-          }}
-        />
+        <Avisos />
       </BrowserRouter>
     </ProveedorConsultas>
   )
