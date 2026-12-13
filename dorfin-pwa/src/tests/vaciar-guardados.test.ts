@@ -7,7 +7,7 @@
  * guardados programados y espera a que terminen: lo usan las pruebas para empezar cada una sin
  * nada pendiente. IndexedDB en memoria (fake-indexeddb); datos ficticios.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import type { PersistedClient } from '@tanstack/react-query-persist-client'
 import { db } from '@/lib/db'
 import { useAuthStore } from '@/lib/stores/authStore'
@@ -84,6 +84,36 @@ describe('vaciarGuardados', () => {
     await p.removeClient()
     await vaciarGuardados()
     expect(await guardado()).toBeUndefined()
+  })
+
+  it('espera también a una escritura encadenada tras otra que ya terminó', async () => {
+    // Cada transacción espera a que la soltemos: así se ve el momento en que la primera ha
+    // terminado y la segunda sigue en la fila del persister.
+    const sueltas: Array<() => void> = []
+    const original = db.transaction.bind(db) as (...a: unknown[]) => Promise<unknown>
+    vi.spyOn(db, 'transaction').mockImplementation(((...a: unknown[]) =>
+      new Promise<void>((r) => sueltas.push(r)).then(() => original(...a))) as never)
+    try {
+      persistencia.esperaMs = 1
+      const p = crearPersister(7)
+      p.persistClient(copia(['primera']))
+      await vi.waitFor(() => expect(sueltas).toHaveLength(1)) // 1.ª escritura en curso
+      p.persistClient(copia(['segunda']))
+      await new Promise((r) => setTimeout(r, 20)) // su temporizador la pone en la fila
+      sueltas[0]()
+      await vi.waitFor(() => expect(sueltas).toHaveLength(2)) // 1.ª terminada, 2.ª en curso
+
+      let terminado = false
+      const vaciado = vaciarGuardados().then(() => { terminado = true })
+      await new Promise((r) => setTimeout(r, 20))
+      expect(terminado, 'vaciarGuardados terminó con una escritura aún en curso').toBe(false)
+      sueltas[1]()
+      await vaciado
+      expect(await guardado()).toEqual(['segunda'])
+    } finally {
+      sueltas.forEach((s) => s())
+      vi.restoreAllMocks()
+    }
   })
 
   it('dice cuántos persisters tenían algo pendiente (0 si no había nada)', async () => {
