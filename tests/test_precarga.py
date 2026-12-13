@@ -121,7 +121,11 @@ def test_rutina_sin_ejercicios_y_ejercicio_sin_registros(client, usuario):
 
 
 def test_usuario_sin_rutinas(client, usuario):
-    assert _precarga(client, usuario) == {"rutinas": [], "ultimo_por_ejercicio": {}, "ultimo_por_nombre": {}}
+    p = _precarga(client, usuario)
+    assert {k: p[k] for k in ("rutinas", "ultimo_por_ejercicio", "ultimo_por_nombre")} == \
+        {"rutinas": [], "ultimo_por_ejercicio": {}, "ultimo_por_nombre": {}}
+    # El ciclo de un usuario sin rutinas ni días completados (docs/arquitectura/ciclo-entrenamiento.md).
+    assert (p.get("ciclo") or {}).get("rutinas") == [] and p["ciclo"]["numero"] is None
 
 
 def test_nunca_devuelve_rutinas_ni_registros_de_otro_usuario(client, usuario):
