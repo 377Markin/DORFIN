@@ -10,7 +10,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, beforeAll, vi } from 'vitest'
 import { AxiosError, type InternalAxiosRequestConfig, type AxiosResponse } from 'axios'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query'
 import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
@@ -18,6 +18,7 @@ import apiClient from '@/lib/api/client'
 import { createQueryClient } from '@/lib/queryClient'
 import { useAuthStore } from '@/lib/stores/authStore'
 import { cerrarSesionLocal } from '@/lib/hooks'
+import { useRedStore } from '@/lib/red'
 import { aplicarPrecarga } from '@/lib/precarga'
 import {
   db, fechaLocal, sincronizador, useColaStore, registrarCompletado, type CompletadoPendiente,
@@ -94,6 +95,9 @@ beforeEach(async () => {
   postCompletado = guardado
   sincronizador.intervaloMs = 40
   navegadorEnLinea = true
+  // Una prueba sin red deja onlineManager en «sin conexión» (interceptor de axios): se reinicia.
+  onlineManager.setOnline(true)
+  useRedStore.setState({ sinRespuesta: false })
   vi.spyOn(navigator, 'onLine', 'get').mockImplementation(() => navegadorEnLinea)
   apiClient.defaults.adapter = (config) => {
     const url = config.url ?? ''
@@ -171,10 +175,10 @@ describe('Completar un día va a la cola del teléfono', () => {
     abrir('/rutinas/1', qcConCopia(), { conSincronizador: true })
     await screen.findByText('Press banca')
     for (const b of botonesMarcar()) fireEvent.click(b)
-    await waitFor(async () => expect(await cola()).toHaveLength(0), { timeout: 3000 })
-    const enviados = posts.filter((p) => p.url === '/ciclo/completados')
-    expect(enviados.length).toBeGreaterThanOrEqual(2)
-    expect(new Set(enviados.map((p) => p.body.id_cliente)).size).toBe(1)
+    const enviados = () => posts.filter((p) => p.url === '/ciclo/completados')
+    await waitFor(() => expect(enviados().length).toBeGreaterThanOrEqual(2), { timeout: 3000 })
+    await waitFor(async () => expect(await cola()).toHaveLength(0))
+    expect(new Set(enviados().map((p) => p.body.id_cliente)).size).toBe(1)
   })
 
   it('desmarcar y volver a marcar el último ejercicio: una sola entrada en la cola', async () => {
