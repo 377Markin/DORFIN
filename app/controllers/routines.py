@@ -2,11 +2,13 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from typing import List
+from datetime import date
 
 from app.schemas.training import RoutineCreate, RoutineResponse, PrecargaResponse
 from app.controllers.training_logs import clave_nombre, ids_por_nombre, log_resumen
 from app.models.routine import Routine
 from app.utils.deps import get_db, get_current_user
+from app.utils.zona_horaria import hoy_usuario
 from app.models.user import User
 from app.models.rutina_ejercicio import RutinaEjercicio
 from app.models.traininglog import TrainingLog
@@ -18,6 +20,7 @@ router = APIRouter(prefix="/rutinas", tags=["Rutinas"])
 def list_routines(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    hoy: date = Depends(hoy_usuario),
 ):
     routines = (
         db.query(Routine)
@@ -25,7 +28,7 @@ def list_routines(
         .order_by(Routine.dia)
         .all()
     )
-    return [r.to_dict() for r in routines]
+    return [r.to_dict(hoy) for r in routines]
 
 
 @router.post("/", response_model=RoutineResponse, status_code=201)
@@ -33,6 +36,7 @@ def create_routine(
     body: RoutineCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    hoy: date = Depends(hoy_usuario),
 ):
     routine = Routine(
         usuario_id=current_user.id,
@@ -42,7 +46,7 @@ def create_routine(
     db.add(routine)
     db.commit()
     db.refresh(routine)
-    return routine.to_dict()
+    return routine.to_dict(hoy)
 
 
 # Antes de /{routine_id}: si no, FastAPI intentaría convertir «precarga» en entero (422).
@@ -50,6 +54,7 @@ def create_routine(
 def precarga(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    hoy: date = Depends(hoy_usuario),
 ):
     """Todo lo que el teléfono necesita sin red para el detalle de cada rutina y la pantalla de
     cada ejercicio, en una petición (docs/arquitectura/lectura-offline.md, sección 13.2).
@@ -103,7 +108,7 @@ def precarga(
         por_rutina[e.rutina_id].append(e.to_dict())
 
     return {
-        "rutinas": [{"rutina": r.to_dict(), "ejercicios": por_rutina[r.id]} for r in rutinas],
+        "rutinas": [{"rutina": r.to_dict(hoy), "ejercicios": por_rutina[r.id]} for r in rutinas],
         "ultimo_por_ejercicio": {
             str(e.id): (ultimo[e.id].to_dict() if e.id in ultimo else None) for e in ejercicios
         },
@@ -116,6 +121,7 @@ def get_routine(
     routine_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    hoy: date = Depends(hoy_usuario),
 ):
     routine = (
         db.query(Routine)
@@ -124,7 +130,7 @@ def get_routine(
     )
     if not routine:
         raise HTTPException(status_code=404, detail="Rutina no encontrada")
-    return routine.to_dict()
+    return routine.to_dict(hoy)
 
 
 @router.put("/{routine_id}", response_model=RoutineResponse)
@@ -133,6 +139,7 @@ def update_routine(
     body: RoutineCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    hoy: date = Depends(hoy_usuario),
 ):
     routine = (
         db.query(Routine)
@@ -145,7 +152,7 @@ def update_routine(
     routine.dia = body.dia
     db.commit()
     db.refresh(routine)
-    return routine.to_dict()
+    return routine.to_dict(hoy)
 
 @router.delete("/{routine_id}", status_code=204)
 def delete_routine(
@@ -172,13 +179,13 @@ def delete_routine(
     db.delete(routine)
     db.commit()
 
-from datetime import date
 
 @router.post("/{routine_id}/completar", response_model=RoutineResponse)
 def completar_rutina(
     routine_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    hoy: date = Depends(hoy_usuario),
 ):
     routine = (
         db.query(Routine)
@@ -187,15 +194,16 @@ def completar_rutina(
     )
     if not routine:
         raise HTTPException(status_code=404, detail="Rutina no encontrada")
-    routine.completado_fecha = date.today()
+    routine.completado_fecha = hoy
     db.commit()
     db.refresh(routine)
-    return routine.to_dict()
+    return routine.to_dict(hoy)
 @router.post("/{routine_id}/descanso", response_model=RoutineResponse)
 def registrar_descanso(
     routine_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    hoy: date = Depends(hoy_usuario),
 ):
     routine = (
         db.query(Routine)
@@ -211,7 +219,7 @@ def registrar_descanso(
     log_existente = db.query(TrainingLog).filter(
         TrainingLog.usuario_id == current_user.id,
         TrainingLog.ejercicio_id == 0,
-        TrainingLog.fecha == date.today(),
+        TrainingLog.fecha == hoy,
     ).first()
     
     if not log_existente:
@@ -222,21 +230,22 @@ def registrar_descanso(
             repeticiones="0",
             rir=0,
             descanso="0",
-            fecha=str(date.today()),
+            fecha=str(hoy),
             anotaciones="0",
             nombre_ejercicio="Descanso",
         )
         db.add(log)
     
-    routine.completado_fecha = date.today()
+    routine.completado_fecha = hoy
     db.commit()
     db.refresh(routine)
-    return routine.to_dict()
+    return routine.to_dict(hoy)
 
 @router.post("/reset-ciclo", response_model=List[RoutineResponse])
 def reset_ciclo(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    hoy: date = Depends(hoy_usuario),
 ):
     """Resetea todas las rutinas del usuario a no completado."""
     rutinas = db.query(Routine).filter(
@@ -245,4 +254,4 @@ def reset_ciclo(
     for r in rutinas:
         r.completado_fecha = None
     db.commit()
-    return [r.to_dict() for r in rutinas]
+    return [r.to_dict(hoy) for r in rutinas]

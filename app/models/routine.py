@@ -19,13 +19,17 @@ class Routine(BaseModel, Base):
         self.nombre = nombre
         self.dia = dia
 
-    def to_dict(self):
-        from datetime import date
+    def to_dict(self, hoy=None):
+        """hoy: fecha de hoy en la zona del usuario (docs/arquitectura/zona-horaria.md).
+        Sin ella, la de America/Bogota; nunca la del servidor (UTC)."""
+        if hoy is None:
+            from app.utils.zona_horaria import hoy_por_defecto
+            hoy = hoy_por_defecto()
         return {
             "id": self.id,
             "usuario_id": self.usuario_id,
             "nombre": self.nombre,
             "dia": self.dia,
             "fecha_creacion": str(self.fecha_creacion) if self.fecha_creacion else None,
-            "completado_hoy": self.completado_fecha == date.today(),
+            "completado_hoy": self.completado_fecha == hoy,
         }
