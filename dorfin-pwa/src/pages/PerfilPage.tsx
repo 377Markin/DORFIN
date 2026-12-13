@@ -16,9 +16,10 @@ import toast from 'react-hot-toast'
 import { useNavigate } from 'react-router-dom'
 import { useMesocicloActivo } from '@/lib/hooks'
 import { mesociclosApi } from '@/lib/api'
-import type { PersonalRecord } from '@/types'
+import type { PersonalRecord, WeeklyVolume } from '@/types'
 import { COLORES } from '@/lib/colores'
 import { fotoVisible, prepararFoto } from '@/lib/fotoPerfil'
+import { cambioSemanal, hayVolumen } from '@/lib/estadisticas'
 
 const METAS = [
   'Hipertrofia', 'Definición', 'Fuerza', 'Powerlifting',
@@ -43,7 +44,7 @@ function StatBadge({ icon: Icon, label, value }: { icon: React.ElementType; labe
   )
 }
 
-function SparklineChart({ data }: { data: { semana: string; volumen: number }[] }) {
+function SparklineChart({ data }: { data: WeeklyVolume[] }) {
   if (!data.length) return null
   const max = Math.max(...data.map((d) => d.volumen), 1)
   const w = 280, h = 80
@@ -54,17 +55,17 @@ function SparklineChart({ data }: { data: { semana: string; volumen: number }[] 
   const path = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ')
   const area = `${path} L ${pts[pts.length - 1]?.x} ${h} L 0 ${h} Z`
 
-  // Calcular % cambio real entre primera y última semana
-  const pct = data.length >= 2
-    ? Math.round(((data[data.length-1].volumen - data[0].volumen) / (data[0].volumen || 1)) * 100)
-    : 0
+  // % entre las dos últimas semanas completas (la actual va a medias): docs/arquitectura/perfil.md, 9.2
+  const pct = cambioSemanal(data)
 
   return (
     <div>
-      <div className="flex items-center gap-1.5 bg-dorfin-green/10 rounded-lg px-3 py-1.5 border border-dorfin-green/20 w-fit ml-auto mb-2">
-        <TrendingUp size={12} className="text-dorfin-green" />
-        <span className="text-dorfin-green text-xs font-medium">{pct >= 0 ? '+' : ''}{pct}%</span>
-      </div>
+      {pct !== null && (
+        <div className="flex items-center gap-1.5 bg-dorfin-green/10 rounded-lg px-3 py-1.5 border border-dorfin-green/20 w-fit ml-auto mb-2">
+          <TrendingUp size={12} className="text-dorfin-green" />
+          <span className="text-dorfin-green text-xs font-medium">{pct >= 0 ? '+' : ''}{pct}%</span>
+        </div>
+      )}
       <svg viewBox={`0 0 ${w} ${h}`} className="w-full" style={{ height: 80 }}>
         <defs>
           <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
@@ -74,7 +75,10 @@ function SparklineChart({ data }: { data: { semana: string; volumen: number }[] 
         </defs>
         <path d={area} fill="url(#g)" />
         <path d={path} fill="none" stroke="#39FF14" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-        {pts.map((p, i) => <circle key={i} cx={p.x} cy={p.y} r="3" fill="#39FF14" />)}
+        {/* La semana en curso, hueca: aún no está completa. */}
+        {pts.map((p, i) => data[i].en_curso
+          ? <circle key={i} cx={p.x} cy={p.y} r="3" fill={COLORES.card} stroke="#39FF14" strokeWidth="1.5" data-testid="semana-en-curso" />
+          : <circle key={i} cx={p.x} cy={p.y} r="3" fill="#39FF14" />)}
         {data.map((d, i) => (
           <text key={i} x={pts[i].x} y={h - 2} fontSize="9" fill={COLORES.faint} textAnchor="middle">{d.semana}</text>
         ))}
@@ -646,7 +650,7 @@ export default function PerfilPage() {
         </div>
 
         {/* Volumen semanal */}
-        {!isLoading && stats?.volumen_semanal?.length ? (
+        {!isLoading && stats && hayVolumen(stats.volumen_semanal) ? (
           <div className="card p-5">
             <div className="flex items-center justify-between mb-4">
               <div>
