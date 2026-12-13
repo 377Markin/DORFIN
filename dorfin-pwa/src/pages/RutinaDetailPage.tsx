@@ -10,6 +10,7 @@ import type { RutinaEjercicio } from '@/lib/api'
 import { useAuthStore } from '@/lib/stores/authStore'
 import { useSinConexion, exigirConexion } from '@/lib/red'
 import { invalidarPrecarga } from '@/lib/precarga'
+import { confirmarBorrarEjercicio } from '@/lib/borrado'
 
 export default function RutinaDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -285,7 +286,7 @@ export default function RutinaDetailPage() {
                     </p>
                   </button>
 
-                  <button onClick={conRed(() => deleteMutation.mutate(ej.id))} aria-label="Borrar ejercicio" className={`p-2 rounded-lg hover:bg-dorfin-surface transition-colors ${sinConexion ? 'opacity-40' : ''}`}>
+                  <button onClick={conRed(() => { if (confirmarBorrarEjercicio(ej.nombre)) deleteMutation.mutate(ej.id) })} aria-label="Borrar ejercicio" className={`p-2 rounded-lg hover:bg-dorfin-surface transition-colors ${sinConexion ? 'opacity-40' : ''}`}>
                     <Trash2 size={15} className="text-dorfin-faint" />
                   </button>
                 </motion.div>

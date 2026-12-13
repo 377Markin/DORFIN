@@ -11,6 +11,7 @@ import { NotaSinSincronizar } from '@/components/shared/SeriesPendientes'
 import { useQueryClient } from '@tanstack/react-query'
 import { useSinConexion, exigirConexion, navegadorSinRed } from '@/lib/red'
 import { invalidarPrecarga } from '@/lib/precarga'
+import { confirmarBorrarRutina } from '@/lib/borrado'
 
 const MUSCLE_GROUPS = [
   'Pectoral, hombro y tríceps',
@@ -333,7 +334,7 @@ export default function RutinasPage() {
                     )}
                   </div>
                   <button
-                    onClick={(e) => { e.stopPropagation(); conRed(() => deleteMutation.mutate(routine.id))() }}
+                    onClick={(e) => { e.stopPropagation(); conRed(() => { if (confirmarBorrarRutina(routine.nombre)) deleteMutation.mutate(routine.id) })() }}
                     aria-label="Borrar rutina"
                     className={`p-2 rounded-lg transition-colors ${isFirst ? 'hover:bg-black/10' : 'hover:bg-dorfin-surface'} ${sinConexion ? 'opacity-40' : ''}`}
                   >
