@@ -341,7 +341,15 @@ Es una tabla **nueva**: no se modifica ninguna tabla existente ni se toca ningú
 | `categoria` | `VARCHAR` | |
 | `masa_muscular`, `masa_grasa`, `masa_libre_grasa` | `DOUBLE PRECISION` | `masa_muscular` es una estimación (como hoy) |
 | `medidas` | `JSON` | todas las medidas del formulario, `{clave: número}` |
+| `creada_en` | `VARCHAR` | momento de la medición en el teléfono, ISO 8601 con hora y zona; `NULL` en las antiguas |
 | `fecha_creacion` | `VARCHAR` | como el resto de modelos (`BaseModel`) |
+
+`creada_en` y `fecha_creacion` no son lo mismo:
+
+- `creada_en` es el **momento de la medición en el teléfono** (`2026-12-13T13:05:00.000Z`), con
+  hora y zona (`Z` o desfase). Lo pone la PWA al guardar. Las mediciones antiguas no lo tienen.
+- `fecha_creacion` es el **día en que el servidor guardó la fila**, con el reloj del servidor
+  (`BaseModel`, `YYYY-MM-DD`). En la primera subida, todas las antiguas llevan ese día.
 
 Las fechas van como texto, igual que `mesociclos.fecha_inicio`. Así se evita el problema de
 `Date` con SQLite de las pruebas (pendiente conocido de `TrainingLog`).
@@ -353,17 +361,18 @@ fusionar**: así se comprueba con calma y `create_all` ya no hace nada (solo cre
 existen).
 
 1. **Rama de respaldo en Neon** (consola → Branches → *Create branch*), desde la rama de
-   producción y en el momento actual. Nombre: `respaldo-antes-pr3-2026-12-12`. No cambia
+   producción y en el momento actual. Nombre: `respaldo-antes-pr3-2026-12-13`. No cambia
    nada en producción. No borrarla hasta que lo decidas tú. Los límites de ramas del plan
    gratuito no los he comprobado: mira en el panel que quepa una más.
 2. **Recuento previo**, en el SQL Editor de producción (solo lectura). Anota el resultado:
 
    ```sql
-   SELECT (SELECT count(*) FROM users)         AS usuarios,
-          (SELECT count(*) FROM training_logs) AS registros,
-          (SELECT count(*) FROM mesociclos)    AS mesociclos,
+   SELECT (SELECT count(*) FROM users)             AS usuarios,
+          (SELECT count(*) FROM training_logs)     AS registros,
+          (SELECT count(*) FROM mesociclos)        AS mesociclos,
           (SELECT count(*) FROM routines)          AS rutinas,
-          (SELECT count(*) FROM rutina_ejercicios) AS ejercicios_de_rutina;
+          (SELECT count(*) FROM rutina_ejercicios) AS ejercicios_de_rutina,
+          (SELECT count(*) FROM exercises)         AS ejercicios_catalogo;
    ```
 3. **Crear la tabla**, en una transacción:
 
@@ -384,6 +393,7 @@ existen).
        masa_grasa       DOUBLE PRECISION,
        masa_libre_grasa DOUBLE PRECISION,
        medidas          JSON,
+       creada_en        VARCHAR,
        fecha_creacion   VARCHAR
    );
    CREATE INDEX IF NOT EXISTS ix_mediciones_grasa_usuario_id ON mediciones_grasa (usuario_id);
@@ -391,14 +401,15 @@ existen).
        ON mediciones_grasa (usuario_id, id_cliente);
    COMMIT;
    ```
-   El modelo SQLAlchemy llevará exactamente estas columnas e índices. Una prueba comparará el
-   SQL que genera `create_all` (dialecto PostgreSQL) con este, para que no se desvíen.
+   El modelo SQLAlchemy lleva exactamente estas columnas e índices.
+   `tests/test_mediciones_grasa.py` compara el SQL que genera `create_all` (dialecto
+   PostgreSQL) con este bloque, `creada_en` incluida, para que no se desvíen.
 4. **Comprobación** (solo lectura):
 
    ```sql
    SELECT column_name, data_type, is_nullable
    FROM information_schema.columns WHERE table_name = 'mediciones_grasa'
-   ORDER BY ordinal_position;                                        -- 15 columnas
+   ORDER BY ordinal_position;                                        -- 16 columnas
    SELECT indexname FROM pg_indexes WHERE tablename = 'mediciones_grasa';  -- pkey + 2
    SELECT count(*) FROM mediciones_grasa;                            -- 0
    ```
@@ -420,7 +431,7 @@ existen).
   Solo se perderían mediciones hechas en otro dispositivo después de la subida; las del
   iPhone siguen en su `localStorage`.
 - **Si algo saliera mal en otras tablas** (no debería: solo hay `CREATE`): restaurar desde la
-  rama `respaldo-antes-pr3-2026-12-12` (Neon → Branches → *Restore*), que vuelve todo al
+  rama `respaldo-antes-pr3-2026-12-13` (Neon → Branches → *Restore*), que vuelve todo al
   momento del respaldo.
 
 #### API
@@ -431,7 +442,8 @@ existen).
   repetidas (también si llegan dos envíos a la vez: índice único + `IntegrityError`, como en
   `POST /training-logs`) y devuelve la lista completa.
 - Validación: `id_cliente` de 8 a 36 caracteres `[A-Za-z0-9-]`; `fecha` `YYYY-MM-DD` o
-  `null`; `grasa` entre 1 y 75; `peso` entre 0 y 400 (0 = el teléfono no tenía peso);
+  `null`; `creada_en` `null` o ISO 8601 con hora y zona (`Z` o desfase), como mucho 40
+  caracteres; `grasa` entre 1 y 75; `peso` entre 0 y 400 (0 = el teléfono no tenía peso);
   `medidas` con como mucho 60 claves de ≤ 40 caracteres y valores numéricos entre 0 y 400.
 - `DELETE /auth/me` también borrará las mediciones del usuario. Las demás tablas siguen
   igual: hoy borrar la cuenta tampoco borra registros ni mesociclos. Es un pendiente aparte
@@ -444,7 +456,8 @@ sin conexión y como respaldo. La subida es la misma operación la primera vez y
 demás:
 
 1. **Cada entrada lleva un `id_cliente`.**
-   - Las nuevas: `crypto.randomUUID()` al guardarlas.
+   - Las nuevas: `crypto.randomUUID()` al guardarlas, y `creada_en` con la fecha y la hora
+     (`toISOString()`).
    - Las viejas, que no lo tienen: un id **determinista**, el SHA-256 de la entrada normalizada
      (JSON con las claves ordenadas: fecha original, peso, grasa, margen, confianza, categoría,
      masas y medidas) con forma de UUID.
@@ -499,7 +512,7 @@ Backend:
   - subir 3, volver a subir las mismas 3 más 1 nueva → 4 en total;
   - dos envíos simultáneos con el mismo id → 1;
   - nunca devuelve las de otro usuario;
-  - la validación rechaza lo que está fuera de rango;
+  - la validación rechaza lo que está fuera de rango, y un `creada_en` sin hora o sin zona da 422;
   - borrar la cuenta borra las suyas.
 - Esquema: el `CREATE TABLE` que genera SQLAlchemy para PostgreSQL tiene las mismas columnas,
   tipos e índices que el SQL de 9.3.
@@ -508,6 +521,8 @@ PWA:
 
 - El id determinista es el mismo para la misma entrada, distinto para dos entradas idénticas,
   y se guarda en el `localStorage`.
+- Mismos valores en momentos distintos (ISO completa distinta) → ids distintos. Las nuevas
+  llevan id aleatorio y `creada_en`.
 - La primera apertura sube todo el historial local; la segunda no envía nada. Una subida
   cortada a medias, al repetirse, envía solo lo que falta.
 - Una fecha ISO con hora (las 23:30 en Bogotá) queda como ese día, no el siguiente.
@@ -539,7 +554,7 @@ PWA:
 - **Semanas** de lunes a domingo en la zona del usuario. % entre las dos últimas semanas
   completas.
 - **Tabla `mediciones_grasa`** creada a mano en Neon antes de fusionar, con la rama de respaldo
-  `respaldo-antes-pr3-2026-12-12` (fecha de Colombia). Cuando llegue ese PR, el SQL se entrega
+  `respaldo-antes-pr3-2026-12-13` (fecha de Colombia). Cuando llegue ese PR, el SQL se entrega
   y se espera la confirmación de que se ejecutó antes de seguir.
 - **Subida** con id calculado y `localStorage` conservado como copia. **Condición:** el id
   incluye la fecha y hora completas originales de cada medición. Así, dos mediciones con los
@@ -552,3 +567,28 @@ PWA:
     mismo día se distinguen por su número de aparición, como en 9.3.
   - **Entradas nuevas:** llevan `id_cliente` aleatorio y además `creada_en` con fecha y hora
     ISO completas, así que ya no vuelve a pasar.
+
+### Ejecución en Neon y decisiones (13-12-2026)
+
+- **Columna nueva `creada_en`** (opción A): la tabla tiene **16 columnas**. Es el momento de la
+  medición en el teléfono; `fecha_creacion` es el día en que el servidor guardó la fila (ver 9.3).
+  `creada_en` se valida: `null` o ISO 8601 con hora y zona, como mucho 40 caracteres.
+- **Rama de respaldo:** `respaldo-antes-pr3-2026-12-13` (padre: producción, sin caducidad),
+  creada el 13-12-2026 a las 08:05, fecha de Colombia.
+- **Recuento** (se añadió `exercises`, la única tabla de los modelos que faltaba aparte de
+  `password_reset_codes`):
+
+  | | usuarios | registros | mesociclos | rutinas | ejercicios_de_rutina | ejercicios_catalogo |
+  |---|---|---|---|---|---|---|
+  | antes | 3 | 199 | 5 | 19 | 78 | 0 |
+  | después | 3 | 199 | 5 | 19 | 78 | 0 |
+
+- **Comprobación:** 16 columnas (`creada_en` la 15.ª, `fecha_creacion` la 16.ª); índices
+  `mediciones_grasa_pkey`, `ix_mediciones_grasa_usuario_id` y
+  `uq_mediciones_grasa_usuario_cliente`; 0 filas. Desde otra sesión (SQL Editor de Neon),
+  `count(*) = 0`: el `COMMIT` quedó guardado.
+- Se ejecutó desde DBeaver en modo de confirmación manual. En el `BEGIN` avisó «there is
+  already a transaction in progress»; el `COMMIT` cerró la transacción sin errores.
+- **Consulta de solo lectura de 9.1** (resultado pendiente desde el 12-12): 193 registros, todos
+  con `series = 1` y un solo valor de repeticiones. La regla de 9.1 los cubre con el caso «uno
+  solo × `series`». (El recuento del 13-12 da 199 registros en total.)
