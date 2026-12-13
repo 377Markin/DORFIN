@@ -107,8 +107,12 @@ function modoAvion() {
 // ── La app ────────────────────────────────────────────────────
 type Entrada = string | { pathname: string; state: unknown }
 
+/** QueryClient creados en la prueba en curso (para comprobar que no queda nada vivo al acabar). */
+let clientes: QueryClient[] = []
+
 function abrirApp(entrada: Entrada, { conSincronizador = false, sinReintentos = false } = {}): QueryClient {
   const qc = createQueryClient()
+  clientes.push(qc)
   // sinReintentos: como si ya se hubieran agotado los ~39 s de reintentos (wifi sin salida).
   if (sinReintentos) qc.setDefaultOptions({ queries: { ...qc.getDefaultOptions().queries, retry: false } })
   render(
@@ -183,12 +187,44 @@ beforeEach(async () => {
   useWorkoutStore.getState().resetWorkout()
 })
 
-afterEach(() => {
+/**
+ * Ninguna prueba deja trabajo vivo que llegue a la siguiente (docs/arquitectura/pruebas-estables.md,
+ * secciones 3, 4 y 6): consultas en curso, en pausa o reintentando, peticiones al servidor
+ * simulado o escrituras de la copia del teléfono. Tras el reposo, se observa una ventana corta
+ * (unos cuantos guardados) en la que no debe llegar nada.
+ */
+async function comprobarReposo() {
+  const prueba = expect.getState().currentTestName
+  const fugas: string[] = []
+  for (const qc of clientes) {
+    for (const q of qc.getQueryCache().getAll()) {
+      if (q.state.fetchStatus !== 'idle') fugas.push(`consulta ${JSON.stringify(q.queryKey)} (${q.state.fetchStatus})`)
+    }
+  }
+  apiClient.defaults.adapter = (config) => {
+    fugas.push(`petición ${config.method?.toUpperCase()} ${config.url}`)
+    return Promise.reject(sinRed(config))
+  }
+  const alEscribir = () => { fugas.push('escritura en cache_consultas') }
+  db.cache_consultas.hook('creating', alEscribir)
+  db.cache_consultas.hook('updating', alEscribir)
+  try {
+    await new Promise((r) => setTimeout(r, persistencia.esperaMs * 4))
+  } finally {
+    db.cache_consultas.hook('creating').unsubscribe(alEscribir)
+    db.cache_consultas.hook('updating').unsubscribe(alEscribir)
+    clientes = []
+  }
+  expect(fugas, `«${prueba}» deja trabajo vivo que llegaría a la prueba siguiente`).toEqual([])
+}
+
+afterEach(async () => {
   cleanup()
   onlineManager.setOnline(true)
   useWorkoutStore.getState().resetWorkout()
   vi.useRealTimers()
   vi.restoreAllMocks()
+  await comprobarReposo()
 })
 
 // ─────────────────────────────────────────────────────────────
