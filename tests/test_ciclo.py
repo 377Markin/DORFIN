@@ -247,6 +247,53 @@ def test_olvidar_el_descanso_y_repetir_un_entreno_cierra_con_no_registrado(clien
         ("2026-12-19", "repeticion", [], ["Descanso"])
 
 
+# ── El mismo día del cierre «completa» ─────────────────────────────────────────
+
+SEMANA_COMPLETA = (("2026-12-14", "E"), ("2026-12-15", "J"), ("2026-12-16", "P"), ("2026-12-17", "D4"),
+                   ("2026-12-18", "PE"), ("2026-12-19", "B"), ("2026-12-20", "D7"))
+VUELTA_1_CERRADA = {"numero": 1, "inicio": "2026-12-14", "fin": "2026-12-20", "cerrada_por": "completa",
+                    "retraso": 0, "no_hechas": [], "no_registrados": []}
+
+
+def test_entreno_el_mismo_dia_del_cierre_abre_la_vuelta_siguiente(client, usuario):
+    """Domingo 20: el Descanso cierra la vuelta 1; esa tarde, Empuje (hecho el 14). Es un entreno
+    repetido en otra fecha (regla 5): abre la vuelta 2, no se queda como duplicado en la 1."""
+    ids = _ciclo_de_7(client, usuario)
+    _hacer(client, usuario, ids, *SEMANA_COMPLETA)
+    with el_dia("2026-12-20"):
+        e = _completar(client, usuario, ids["E"], "2026-12-20")
+    assert e["vuelta"] == 2
+    c = _ciclo(client, usuario, "2026-12-20")
+    assert (c["numero"], c["inicio"], c["cerrada_por"], c["hechos"]) == (2, "2026-12-20", None, 1)
+    assert _estado(c, ids["E"]) == "hecha"
+    assert c["anterior"] == VUELTA_1_CERRADA
+
+
+def test_descanso_de_mas_el_mismo_dia_del_cierre_se_queda_en_la_vuelta_cerrada(client, usuario):
+    ids = _ciclo_de_7(client, usuario)
+    _hacer(client, usuario, ids, *SEMANA_COMPLETA)
+    with el_dia("2026-12-20"):
+        d = _completar(client, usuario, ids["D4"], "2026-12-20")
+    assert d["vuelta"] == 1
+    c = _ciclo(client, usuario, "2026-12-20")
+    assert (c["numero"], c["fin"], c["cerrada_por"], c["anterior"]) == (1, "2026-12-20", "completa", None)
+    assert _ciclo(client, usuario, "2026-12-21")["numero"] is None  # no abrió otra
+
+
+def test_el_mismo_entreno_dos_veces_el_dia_del_cierre_cuenta_una_vez_en_la_nueva(client, usuario):
+    ids = _ciclo_de_7(client, usuario)
+    _hacer(client, usuario, ids, *SEMANA_COMPLETA)
+    with el_dia("2026-12-20"):
+        a = _completar(client, usuario, ids["E"], "2026-12-20")
+        b = _completar(client, usuario, ids["E"], "2026-12-20")
+    assert (a["vuelta"], b["vuelta"]) == (2, 2)
+    c = _ciclo(client, usuario, "2026-12-20")
+    assert (c["numero"], c["hechos"], c["retraso"]) == (2, 1, 0)
+    e = next(r for r in c["rutinas"] if r["rutina_id"] == ids["E"])
+    assert e["id_cliente"] == a["id_cliente"]
+    assert c["anterior"] == VUELTA_1_CERRADA
+
+
 # ── Vueltas congeladas, rutinas que cambian ────────────────────────────────────
 
 def test_cambiar_rutinas_despues_de_cerrar_no_cambia_la_vuelta_cerrada(client, usuario):
