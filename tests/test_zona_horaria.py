@@ -159,3 +159,99 @@ def test_descanso_registrado_de_noche_cuenta_para_hoy(client, usuario):
         assert _racha(client, usuario, BOGOTA)["racha"] == 1
     logs = client.get("/training-logs/", headers=_auth(usuario)).json()
     assert [l["fecha"] for l in logs if l["ejercicio_id"] == 0] == ["2026-12-12"]
+
+
+# ── Estadísticas del mes y medidas semanales (decisión 3) ─────
+NOVIEMBRE_2026_NOCHE_CO = "2026-12-01 03:00:00"  # lun 30-11 a las 22:00 en Colombia; 1-12 en UTC
+
+
+def test_estadisticas_del_mes_usan_el_mes_del_usuario(client, usuario):
+    """El 30 de noviembre a las 22:00 en Colombia aún es noviembre (en UTC ya es diciembre)."""
+    _serie(client, usuario, "2026-11-30")
+    with freeze_time(NOVIEMBRE_2026_NOCHE_CO):
+        r = client.get("/training-logs/stats", headers=_auth(usuario, BOGOTA))
+    assert r.status_code == 200, r.text
+    assert r.json()["entrenos_mes"] == 1
+
+
+def test_medidas_semanales_llevan_la_fecha_del_usuario(client, usuario):
+    r = client.post("/mesociclos/", json={"fecha_inicio": "2026-11-01", "peso_inicial": 75},
+                    headers=_auth(usuario))
+    assert r.status_code == 201, r.text
+    meso = r.json()["id"]
+    with freeze_time(SABADO_2026_NOCHE_CO):
+        r = client.post(f"/mesociclos/{meso}/medidas", json={"semana": 6, "medidas": {"cintura": 85}},
+                        headers=_auth(usuario, BOGOTA))
+    assert r.status_code == 200, r.text
+    assert r.json()["historial_medidas"][-1]["fecha"] == "2026-12-12"
+
+
+# ── Registro en el log (decisión 1) ───────────────────────────
+def test_cabecera_invalida_se_registra_en_el_log(client, usuario, caplog):
+    caplog.set_level("INFO", logger="dorfin.zona_horaria")
+    _racha(client, usuario, {CABECERA: "Marte/Olimpo"})
+    mensajes = [r for r in caplog.records if r.name == "dorfin.zona_horaria"]
+    assert any(r.levelname == "WARNING" and "Marte/Olimpo" in r.getMessage() for r in mensajes)
+    # El valor se registra con repr() y recortado: nunca se escribe tal cual lo manda el cliente.
+    assert any("'Marte/Olimpo'" in r.getMessage() for r in mensajes)
+
+
+def test_cabecera_ausente_se_registra_en_el_log(client, usuario, caplog):
+    caplog.set_level("INFO", logger="dorfin.zona_horaria")
+    _racha(client, usuario)
+    assert any(r.name == "dorfin.zona_horaria" and "sin cabecera" in r.getMessage().lower()
+               for r in caplog.records)
+
+
+def test_cabecera_valida_no_ensucia_el_log(client, usuario, caplog):
+    caplog.set_level("INFO", logger="dorfin.zona_horaria")
+    _racha(client, usuario, BOGOTA)
+    assert [r for r in caplog.records if r.name == "dorfin.zona_horaria"] == []
+
+
+# ── CORS: la cabecera nueva no debe romper nada mientras se despliega ──
+ORIGEN = "http://localhost:5173"  # origen permitido por defecto (ALLOWED_ORIGINS sin definir en pruebas)
+
+
+def _preflight(client, cabeceras):
+    return client.options("/training-logs/streak", headers={
+        "Origin": ORIGEN, "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Headers": cabeceras,
+    })
+
+
+def test_cors_permite_la_cabecera_de_forma_explicita(client):
+    from main import app
+    from starlette.middleware.cors import CORSMiddleware
+    cors = next(m for m in app.user_middleware if m.cls is CORSMiddleware)
+    permitidas = {h.lower() for h in cors.kwargs["allow_headers"]}
+    assert "*" not in permitidas
+    assert {"authorization", "content-type", "x-zona-horaria"} <= permitidas
+    r = _preflight(client, "authorization,content-type,x-zona-horaria")
+    assert r.status_code == 200, r.text
+    assert "x-zona-horaria" in r.headers["access-control-allow-headers"].lower()
+
+
+def test_backend_anterior_ya_aceptaba_la_cabecera():
+    """Orden de despliegue: Vercel suele terminar antes que Render. Con la configuración CORS
+    que había en main antes de este cambio (allow_headers=["*"] y credenciales), Starlette
+    responde a la petición previa con las cabeceras pedidas: el frontend nuevo funciona contra
+    el backend anterior. (Comprobado también contra producción el 13-12-2026.)"""
+    from fastapi import FastAPI
+    from fastapi.middleware.cors import CORSMiddleware
+    from fastapi.testclient import TestClient
+    anterior = FastAPI()
+    anterior.add_middleware(CORSMiddleware, allow_origins=[ORIGEN], allow_credentials=True,
+                            allow_methods=["*"], allow_headers=["*"])
+
+    @anterior.get("/training-logs/streak")
+    def _racha_anterior():
+        return {"racha": 0}
+
+    with TestClient(anterior) as c:
+        r = _preflight(c, "authorization,content-type,x-zona-horaria")
+        assert r.status_code == 200
+        assert "x-zona-horaria" in r.headers["access-control-allow-headers"].lower()
+        # Y la petición real con la cabecera: el backend anterior simplemente la ignora.
+        r = c.get("/training-logs/streak", headers={"Origin": ORIGEN, CABECERA: "America/Bogota"})
+        assert r.status_code == 200

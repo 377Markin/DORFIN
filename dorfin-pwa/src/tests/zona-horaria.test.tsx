@@ -13,7 +13,7 @@ process.env.TZ = 'America/Bogota'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import type { InternalAxiosRequestConfig, AxiosResponse } from 'axios'
-import { apiClient } from '@/lib/api/client'
+import { apiClient, warmUpApi } from '@/lib/api/client'
 import { useAuthStore } from '@/lib/stores/authStore'
 import { useGrasaCorporal } from '@/lib/hooks'
 
@@ -46,6 +46,18 @@ describe('1. Cabecera X-Zona-Horaria', () => {
     const enviadas = capturar()
     await apiClient.get('/training-logs/streak')
     expect(enviadas[0].headers.get('X-Zona-Horaria')).toBeFalsy()
+  })
+})
+
+describe('1b. warmUpApi sigue siendo una petición simple', () => {
+  it('GET / sin cabeceras propias: el navegador no hace petición previa (preflight)', async () => {
+    const fetchSimulado = vi.fn().mockResolvedValue(new Response('{}'))
+    await warmUpApi(fetchSimulado as unknown as typeof fetch)
+    expect(fetchSimulado).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchSimulado.mock.calls[0]
+    expect(String(url)).toMatch(/\/$/)
+    expect(init.method).toBe('GET')
+    expect(init.headers).toBeUndefined()
   })
 })
 
