@@ -9,7 +9,7 @@ import { routinesApi, rutinaEjerciciosApi, cicloApi } from '@/lib/api'
 import { Skeleton, EmptyState } from '@/components/shared'
 import type { RutinaEjercicio } from '@/lib/api'
 import { useAuthStore } from '@/lib/stores/authStore'
-import { useSinConexion, exigirConexion, navegadorSinRed, MENSAJE_SIN_CONEXION } from '@/lib/red'
+import { useSinConexion, exigirConexion, navegadorSinRed, MENSAJE_SIN_CONEXION, sinConexionAhora, avisarSinConexion } from '@/lib/red'
 import { useVistaCiclo } from '@/lib/hooks'
 import { fechaLocal, quitarCompletado, registrarCompletado } from '@/lib/sync'
 import { invalidarPrecarga } from '@/lib/precarga'
@@ -144,6 +144,13 @@ export default function RutinaDetailPage() {
       })
     },
   })
+
+  // El aviso no congela la app como window.confirm: la red puede caerse mientras se lee.
+  async function quitarEjercicio(ej: RutinaEjercicio) {
+    if (!(await confirmarBorrarEjercicio(ej.nombre))) return
+    if (sinConexionAhora()) { avisarSinConexion(); return }
+    deleteMutation.mutate(ej.id)
+  }
 
   function handleNombreChange(val: string) {
     setNombre(val)
@@ -350,7 +357,7 @@ export default function RutinaDetailPage() {
                     </p>
                   </button>
 
-                  <button onClick={conRed(() => { if (confirmarBorrarEjercicio(ej.nombre)) deleteMutation.mutate(ej.id) })} aria-label="Borrar ejercicio" className={`p-2 rounded-lg hover:bg-dorfin-surface transition-colors ${sinConexion ? 'opacity-40' : ''}`}>
+                  <button onClick={conRed(() => void quitarEjercicio(ej))} aria-label="Borrar ejercicio" className={`p-2 rounded-lg hover:bg-dorfin-surface transition-colors ${sinConexion ? 'opacity-40' : ''}`}>
                     <Trash2 size={15} className="text-dorfin-faint" />
                   </button>
                 </motion.div>
