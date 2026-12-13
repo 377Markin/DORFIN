@@ -21,13 +21,15 @@ import { cerrarSesionLocal } from '@/lib/hooks'
 import { useRedStore } from '@/lib/red'
 import { aplicarPrecarga } from '@/lib/precarga'
 import {
-  db, fechaLocal, sincronizador, useColaStore, registrarCompletado, type CompletadoPendiente,
+  db, fechaLocal, sincronizador, useColaStore, registrarCompletado, sincronizarAhora, type CompletadoPendiente,
 } from '@/lib/sync'
 import { combinarCiclo, migrarMarcasLocales, claveMarcas } from '@/lib/ciclo'
 import type { Ciclo, Routine } from '@/types'
 import { SincronizadorSeries } from '@/components/shared/SeriesPendientes'
 import RutinasPage from '@/pages/RutinasPage'
 import RutinaDetailPage from '@/pages/RutinaDetailPage'
+import { DialogoConfirmacion } from '@/components/shared/DialogoConfirmacion'
+import { avisoAbierto, pulsarEnAviso, sinGuarda } from './ayuda-confirmacion'
 
 // ── Datos: ciclo de 3 (Empuje, Pierna, Descanso) ──────────────
 const U = 7
@@ -95,6 +97,7 @@ beforeEach(async () => {
   postCompletado = guardado
   sincronizador.intervaloMs = 40
   navegadorEnLinea = true
+  sinGuarda()
   // Una prueba sin red deja onlineManager en «sin conexión» (interceptor de axios): se reinicia.
   onlineManager.setOnline(true)
   useRedStore.setState({ sinRespuesta: false })
@@ -142,6 +145,7 @@ function abrir(ruta: string, qc: QueryClient = createQueryClient(), { conSincron
           <Route path="/rutinas" element={<RutinasPage />} />
           <Route path="/rutinas/:id" element={<RutinaDetailPage />} />
         </Routes>
+        <DialogoConfirmacion />
       </MemoryRouter>
     </QueryClientProvider>,
   )
@@ -281,29 +285,78 @@ describe('Desmarcar un día', () => {
     await registrarCompletado(RUTINAS[0])
     abrir('/rutinas/1', qcConCopia())
     const boton = await screen.findByRole('button', { name: /Desmarcar día/ })
-    const confirmar = vi.spyOn(window, 'confirm').mockReturnValueOnce(false)
     fireEvent.click(boton)
-    expect(confirmar).toHaveBeenCalled()
+    const aviso = await avisoAbierto()
+    expect(aviso).toHaveTextContent('DESMARCAR DÍA')
+    expect(aviso).toHaveTextContent('¿Desmarcar «Empuje»? Volverá a estar pendiente en esta vuelta.')
+    await pulsarEnAviso('Cancelar')
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(await cola()).toHaveLength(1)
-    confirmar.mockReturnValueOnce(true)
     fireEvent.click(boton)
+    await pulsarEnAviso('Desmarcar día')
     await waitFor(async () => expect(await cola()).toHaveLength(0))
     expect(deletes).toHaveLength(0)
   })
 
   it('lo ya subido: con red llama a DELETE; sin red no sale nada', async () => {
     ciclo = cicloSrv({ hechas: { 1: ['2026-12-01', 'id-ficticio-9'] } })
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     abrir('/rutinas/1')
     fireEvent.click(await screen.findByRole('button', { name: /Desmarcar día/ }))
+    await pulsarEnAviso('Desmarcar día')
     await waitFor(() => expect(deletes).toEqual(['/ciclo/completados/id-ficticio-9']))
 
     cleanup(); deletes = []
     navegadorEnLinea = false
     abrir('/rutinas/1', qcConCopia())
     fireEvent.click(await screen.findByRole('button', { name: /Desmarcar día/ }))
+    await pulsarEnAviso('Desmarcar día')
     await new Promise((r) => setTimeout(r, 50))
     expect(deletes).toHaveLength(0)
+  })
+
+  it('si el día se sube mientras el aviso está abierto, al confirmar se desmarca en el servidor', async () => {
+    // Con window.confirm la app se congelaba; con el aviso propio la cola puede subirse antes de
+    // confirmar (docs/arquitectura/dialogos-confirmacion.md, 4.2).
+    navegadorEnLinea = false
+    const c = (await registrarCompletado(RUTINAS[0]))!
+    abrir('/rutinas/1', qcConCopia())
+    fireEvent.click(await screen.findByRole('button', { name: /Desmarcar día/ }))
+    await avisoAbierto()
+
+    navegadorEnLinea = true
+    onlineManager.setOnline(true)
+    ciclo = cicloSrv({ hechas: { 1: [fechaLocal(), c.id_cliente] } })
+    await act(async () => { await sincronizarAhora() })
+    expect(await cola()).toHaveLength(0)
+
+    await pulsarEnAviso('Desmarcar día')
+    await waitFor(() => expect(deletes).toEqual([`/ciclo/completados/${c.id_cliente}`]))
+  })
+})
+
+// ── 3b. Repetir hoy ───────────────────────────────────────────
+describe('Repetir hoy', () => {
+  it('pide confirmación nombrando lo que queda sin hacer; cancelar no completa nada', async () => {
+    ciclo = cicloSrv({ hechas: { 1: ['2026-12-01', 'id-ficticio-9'] } })
+    abrir('/rutinas/1')
+    fireEvent.click(await screen.findByRole('button', { name: 'Repetir hoy' }))
+    const aviso = await avisoAbierto()
+    expect(aviso).toHaveTextContent('REPETIR HOY')
+    expect(aviso).toHaveTextContent('¿Completar «Empuje» otra vez hoy?')
+    expect(aviso).toHaveTextContent('Quedarán sin hacer: Pierna, Descanso')
+    await pulsarEnAviso('Cancelar')
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    await new Promise((r) => setTimeout(r, 50))
+    expect(posts).toHaveLength(0)
+    expect(await cola()).toHaveLength(0)
+  })
+
+  it('al confirmar, completa el día otra vez', async () => {
+    ciclo = cicloSrv({ hechas: { 1: ['2026-12-01', 'id-ficticio-9'] } })
+    abrir('/rutinas/1')
+    fireEvent.click(await screen.findByRole('button', { name: 'Repetir hoy' }))
+    await pulsarEnAviso('Repetir hoy')
+    await waitFor(() => expect(posts.map((p) => [p.url, p.body?.rutina_id])).toContainEqual(['/ciclo/completados', 1]))
   })
 })
 
