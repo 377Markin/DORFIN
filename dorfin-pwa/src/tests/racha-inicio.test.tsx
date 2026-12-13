@@ -5,11 +5,30 @@
  *    fallado: una racha de 0 que llegó del backend anterior se quedaba en pantalla al volver a la
  *    app (iOS la deja suspendida; no se vuelve a montar nada), aunque Render ya tuviera el
  *    backend nuevo. Lo que no ha vencido no se pide otra vez (Render en plan gratuito).
- * Datos ficticios.
+ * 2. El número de la racha aparece una sola vez. Antes también iba dentro del fuego (oscuro
+ *    sobre el contorno verde del icono, parecía un «0»). Datos ficticios.
  */
-import { describe, it, expect, vi, afterEach } from 'vitest'
-import { focusManager, QueryObserver } from '@tanstack/react-query'
+import { describe, it, expect, vi, beforeAll, afterEach } from 'vitest'
+import { render, screen, within } from '@testing-library/react'
+import { focusManager, QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
 import { createQueryClient } from '@/lib/queryClient'
+
+vi.mock('@/lib/api', async (original) => {
+  const real = await original<typeof import('@/lib/api')>()
+  return {
+    ...real,
+    trainingLogsApi: {
+      ...real.trainingLogsApi,
+      getStreak: vi.fn(async () => ({
+        racha: 3,
+        dias_completados: ['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((dia, i) => ({ dia, completado: i >= 3 && i <= 5 })),
+      })),
+    },
+  }
+})
+
+import HomePage from '@/pages/HomePage'
 
 const CINCO_MIN = 1000 * 60 * 5
 
@@ -69,5 +88,26 @@ describe('Volver a la app', () => {
     await esperar()
     expect(obs.getCurrentResult().data).toBe(1)
     parar()
+  })
+})
+
+describe('Tarjeta de racha en Inicio', () => {
+  beforeAll(() => {
+    window.matchMedia = ((q: string) => ({
+      matches: false, media: q, onchange: null,
+      addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia
+  })
+
+  it('el número de la racha aparece una sola vez (no dentro del fuego)', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter><HomePage /></MemoryRouter>
+      </QueryClientProvider>,
+    )
+    const tarjeta = (await screen.findByText('Racha')).closest('.card') as HTMLElement
+    await within(tarjeta).findByText('días')
+    expect(within(tarjeta).getAllByText('3')).toHaveLength(1)
   })
 })
