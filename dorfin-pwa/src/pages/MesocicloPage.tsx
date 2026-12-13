@@ -15,6 +15,7 @@ import { calcularGrasaCorporal, validarMedidas, type MedidasCorporales } from '@
 import { CampoMedidaUnificado, ModalAyudaMedida, GRUPOS_MEDIDAS, CAMPOS_OBLIGATORIOS } from '@/components/medidas'
 import { confianzaANivel, LABEL_PRECISION, COLOR_PRECISION } from '@/types'
 import type { MedidaSnapshot, User } from '@/types'
+import { COLORES } from '@/lib/colores'
 
 const METAS = ['Hipertrofia', 'Definición', 'Fuerza', 'Powerlifting', 'Resistencia', 'Pérdida de peso', 'Mantenimiento']
 
@@ -137,7 +138,7 @@ function SparklineGrasa({ historial }: { historial: { fecha: string; porcentaje?
         {pts.map((p, i) => (
           <g key={i}>
             <circle cx={p.x} cy={p.y} r="3" fill="#39FF14" />
-            <text x={p.x} y={h} fontSize="8" fill="#4A4468" textAnchor="middle">
+            <text x={p.x} y={h} fontSize="8" fill={COLORES.faint} textAnchor="middle">
               {historial[i].fecha.slice(5)}
             </text>
           </g>
@@ -274,7 +275,7 @@ function BarraPrecision({ confianza, metodosActivos }: { confianza: number; meto
       <div className="flex justify-between mb-3">
         {(['baja', 'media', 'alta', 'muy_alta'] as const).map(n => (
           <span key={n} className="text-[9px]" style={{
-            color: n === nivel ? COLOR_PRECISION[n] : '#4A4468',
+            color: n === nivel ? COLOR_PRECISION[n] : COLORES.faint,
             fontWeight: n === nivel ? 700 : 400,
           }}>
             {LABEL_PRECISION[n]}
@@ -392,8 +393,8 @@ function SheetMedidas({ semana, form, setForm, onClose, onGuardar, isPending, us
       <motion.div
         initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }}
         transition={{ type: 'spring', damping: 26, stiffness: 300 }}
-        className="fixed bottom-0 left-0 right-0 z-[70] bg-dorfin-card rounded-t-3xl max-w-md mx-auto"
-        style={{ maxHeight: '92dvh', display: 'flex', flexDirection: 'column' }}
+        className="fixed bottom-0 left-0 right-0 z-[70] bg-dorfin-card rounded-t-3xl max-w-md mx-auto max-h-[85vh]"
+        style={{ display: 'flex', flexDirection: 'column' }}
       >
         {/* Header fijo */}
         <div className="flex items-center justify-between px-5 pt-5 pb-3 flex-shrink-0">
@@ -867,7 +868,7 @@ export default function MesocicloPage() {
                     </div>
                   )}
                   {!tieneSnap && !puede && semana > 1 && !bloqueadas && (
-                    <Lock size={12} className="text-dorfin-faint mb-0.5" />
+                    <Lock size={12} className="text-dorfin-apagado mb-0.5" />
                   )}
                   <span className={`text-[8px] font-semibold tracking-widest uppercase leading-none
                     ${esCurrent && puede ? 'text-dorfin-bg' : tieneSnap ? 'text-dorfin-green' : 'text-dorfin-muted'}`}>
@@ -893,9 +894,9 @@ export default function MesocicloPage() {
   const colorCat = resultadoGrasa ? getColorCategoria(resultadoGrasa.categoria) : '#39FF14'
 
   return (
-    <div className="min-h-dvh bg-dorfin-bg pb-24">
+    <div className="min-h-dvh bg-dorfin-bg pb-nav">
       {/* Header */}
-      <div className="px-5 pt-14 flex items-start justify-between">
+      <div className="px-5 pt-cabecera flex items-start justify-between">
         <PageHeader title="MESOCICLO" subtitle="Tu ciclo de entrenamiento" />
         <button onClick={() => setShowCuerpoPage(true)}
           className="mt-1 flex items-center gap-2 bg-dorfin-surface border border-dorfin-purple/40 rounded-xl px-3 py-2 hover:border-dorfin-purple transition-colors active:scale-95">
@@ -948,7 +949,7 @@ export default function MesocicloPage() {
                   <h2 className="font-display text-4xl text-dorfin-text mt-0.5 leading-none">{meso.meta?.toUpperCase()}</h2>
                   <div className="flex items-center gap-2 mt-2">
                     <div className="flex items-center gap-1">
-                      <Calendar size={11} className="text-dorfin-faint" />
+                      <Calendar size={11} className="text-dorfin-apagado" />
                       <span className="text-dorfin-faint text-[11px]">Inicio: {format(fechaInicio, 'd MMM', { locale: es })}</span>
                     </div>
                     <span className="text-dorfin-border">•</span>
@@ -1313,7 +1314,7 @@ export default function MesocicloPage() {
                 className="fixed inset-0 bg-black/60 z-[60]" onClick={() => setShowInfo(false)} />
               <motion.div initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }}
                 transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-                className="fixed bottom-0 left-0 right-0 z-[70] bg-dorfin-card rounded-t-3xl p-6 pb-10 max-w-md mx-auto">
+                className="fixed bottom-0 left-0 right-0 z-[70] bg-dorfin-card rounded-t-3xl p-6 pb-10 max-w-md mx-auto max-h-[85vh] overflow-y-auto">
                 <div className="flex items-center justify-between mb-4">
                   <h2 className="text-dorfin-text font-display text-2xl">¿CÓMO FUNCIONA?</h2>
                   <button onClick={() => setShowInfo(false)}><X size={20} className="text-dorfin-muted" /></button>

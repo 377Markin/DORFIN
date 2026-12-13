@@ -1,14 +1,16 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { createQueryClient } from '@/lib/queryClient'
-import { Toaster } from 'react-hot-toast'
 import { motion, AnimatePresence } from 'framer-motion'
 
 import { BottomNav } from '@/components/shared/BottomNav'
 import { ProtectedRoute } from '@/components/shared'
 import ConsentModal from '@/components/ConsentModal'
-import { SincronizadorSeries, IndicadorPendientes } from '@/components/shared/SeriesPendientes'
+import { SincronizadorSeries } from '@/components/shared/SeriesPendientes'
 import { ProveedorConsultas } from '@/components/shared/ProveedorConsultas'
-import { IndicadorSinConexion } from '@/components/shared/IndicadorSinConexion'
+import { BarraAvisos } from '@/components/shared/BarraAvisos'
+import { FondoBarraEstado } from '@/components/shared/FondoBarraEstado'
+import { Avisos } from '@/components/shared/Avisos'
+import { ProveedorMovimiento } from '@/components/shared/ProveedorMovimiento'
 import { useConsentStore } from '@/lib/stores/consentStore'
 import { useAuthStore } from '@/lib/stores/authStore'
 
@@ -70,14 +72,13 @@ function AppLayout() {
       {/* BottomNav — no en /auth ni en páginas legales públicas */}
       {!isAuth && !isPublicLegal && <BottomNav />}
 
-      {/* «Sin conexión · datos de hace X» */}
-      {!isAuth && !isPublicLegal && isAuthenticated && <IndicadorSinConexion />}
+      {/* «Sin conexión · datos de hace X» y series pendientes, bajo la barra de estado */}
+      <BarraAvisos conSinConexion={!isAuth && !isPublicLegal && isAuthenticated} />
 
       {/* Series guardadas en el teléfono pendientes de llegar al servidor */}
       <SincronizadorSeries />
       {/* «La última vez» de todos los ejercicios en el teléfono, para usar la app sin red */}
       {isAuthenticated && <PrecargaSinConexion />}
-      <IndicadorPendientes />
 
       {/* Modal de consentimiento legal obligatorio */}
       {showConsent && <ConsentModal />}
@@ -88,30 +89,15 @@ function AppLayout() {
 export default function App() {
   return (
     <ProveedorConsultas client={queryClient}>
-      <BrowserRouter>
-        <div className="max-w-md mx-auto relative min-h-dvh">
-          <AppLayout />
-        </div>
-        <Toaster
-          position="top-center"
-          toastOptions={{
-            style: {
-              background: '#1A1530',
-              color: '#F0EEF8',
-              border: '1px solid #3A3060',
-              borderRadius: '12px',
-              fontFamily: 'DM Sans, sans-serif',
-              fontSize: '14px',
-            },
-            success: {
-              iconTheme: { primary: '#39FF14', secondary: '#0F0B1E' },
-            },
-            error: {
-              iconTheme: { primary: '#FF4444', secondary: '#0F0B1E' },
-            },
-          }}
-        />
-      </BrowserRouter>
+      <ProveedorMovimiento>
+        <BrowserRouter>
+          <div className="max-w-md mx-auto relative min-h-dvh">
+            <AppLayout />
+          </div>
+          <FondoBarraEstado />
+          <Avisos />
+        </BrowserRouter>
+      </ProveedorMovimiento>
     </ProveedorConsultas>
   )
 }

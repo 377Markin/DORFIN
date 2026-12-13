@@ -48,13 +48,10 @@ export function IndicadorSinConexion() {
 
   if (!sinConexion) return null
   return (
-    <div
-      role="status"
-      className="fixed top-0 left-0 right-0 z-40 mx-auto max-w-md flex items-center justify-center gap-1.5 bg-dorfin-card/95 border-b border-dorfin-border px-3 py-1 text-[11px] text-dorfin-muted"
-      style={{ paddingTop: 'calc(env(safe-area-inset-top) + 0.25rem)' }}
-    >
-      <WifiOff size={12} className="shrink-0" />
-      <span>{textoSinConexion(hora)}</span>
+    // Va dentro de BarraAvisos (opaca, bajo la barra de estado): aquí solo el contenido.
+    <div role="status" className="flex items-center gap-1.5 min-w-0 text-xs font-medium text-dorfin-text">
+      <WifiOff size={14} className="shrink-0 text-yellow-300" aria-hidden="true" />
+      <span className="truncate">{textoSinConexion(hora)}</span>
     </div>
   )
 }

@@ -1,0 +1,253 @@
+/**
+ * Visibilidad en el iPhone instalado (docs/arquitectura/visibilidad-movil.md).
+ *
+ * jsdom no evalúa env() ni dibuja: estas pruebas comprueban colores, estilos y clases. La
+ * geometría real (dónde cae cada cosa con la isla y el indicador de inicio) la comprueban
+ * las capturas «antes/después» hechas con Playwright fuera del repositorio.
+ */
+import { describe, it, expect, beforeAll, afterEach } from 'vitest'
+import { readFileSync, readdirSync } from 'node:fs'
+import { resolve, join } from 'node:path'
+import { render, screen, act, cleanup, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import toast from 'react-hot-toast'
+import { MemoryRouter } from 'react-router-dom'
+import { pathToFileURL } from 'node:url'
+import { COLORES } from '@/lib/colores'
+import { BottomNav } from '@/components/shared/BottomNav'
+import { FondoBarraEstado } from '@/components/shared/FondoBarraEstado'
+import { Avisos, ESTILO_CONTENEDOR_AVISOS } from '@/components/shared/Avisos'
+import { BarraAvisos } from '@/components/shared/BarraAvisos'
+import { useRedStore } from '@/lib/red'
+import { db } from '@/lib/db'
+import { refrescarCola, useColaStore } from '@/lib/sync'
+
+// jsdom no trae matchMedia (react-hot-toast y framer-motion lo consultan para «Reducir movimiento»).
+let reducirMovimiento = false
+beforeAll(() => {
+  window.matchMedia = ((q: string) => ({
+    matches: q.includes('prefers-reduced-motion') ? reducirMovimiento : false,
+    media: q, onchange: null,
+    addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia
+})
+
+const SRC = resolve(__dirname, '..')
+const leer = (ruta: string) => readFileSync(join(SRC, ruta), 'utf8')
+const css = leer('index.css')
+/** Regla de una clase de index.css (sin anidar). */
+function regla(clase: string): string {
+  const m = css.match(new RegExp(`\\.${clase}\\s*\\{([^}]*)\\}`))
+  return m ? m[1] : ''
+}
+
+// ── Contraste WCAG 2.x ────────────────────────────────────────
+function luminancia(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+function contraste(a: string, b: string): number {
+  const [x, y] = [luminancia(a), luminancia(b)].sort((m, n) => n - m)
+  return (x + 0.05) / (y + 0.05)
+}
+
+async function paleta(): Promise<Record<string, string>> {
+  const url = pathToFileURL(resolve(__dirname, '../../tailwind.config.js')).href
+  const config = (await import(/* @vite-ignore */ url)).default
+  return config.theme.extend.colors.dorfin
+}
+
+describe('1. Contraste de los grises (sección 3.5)', () => {
+  it('los grises de texto pasan AA (4,5:1) sobre el fondo y las tarjetas', async () => {
+    const c = await paleta()
+    for (const texto of ['text', 'muted', 'faint']) {
+      for (const fondo of ['bg', 'card']) {
+        expect(contraste(c[texto], c[fondo]), `${texto} sobre ${fondo}`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+    // Sobre surface (listas dentro de tarjetas, avisos) el texto secundario es muted.
+    expect(contraste(c.muted, c.surface)).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it('los límites de componentes (morado) se distinguen del fondo (≥ 3:1)', async () => {
+    const c = await paleta()
+    expect(contraste(c.purple, c.bg)).toBeGreaterThanOrEqual(3)
+  })
+
+  it('lo que no es texto conserva los valores apagados anteriores, en un token aparte', async () => {
+    const c = await paleta()
+    expect(c.apagado).toBe('#4A4468')
+    expect(c.tenue).toBe('#8B84A8')
+  })
+
+  it('los colores usados en estilos en línea y SVG coinciden con Tailwind', async () => {
+    const c = await paleta()
+    for (const k of Object.keys(COLORES) as (keyof typeof COLORES)[]) {
+      expect(COLORES[k].toUpperCase(), k).toBe(c[k].toUpperCase())
+    }
+  })
+})
+
+describe('2. Zonas seguras (sección 3.1 y 3.4)', () => {
+  it('safe-area-pb existe y da a la barra inferior el margen del indicador de inicio', () => {
+    expect(regla('safe-area-pb')).toMatch(/padding-bottom:\s*env\(safe-area-inset-bottom\)/)
+    render(<MemoryRouter><BottomNav /></MemoryRouter>)
+    expect(screen.getByRole('navigation')).toHaveClass('safe-area-pb')
+  })
+
+  it('las cabeceras empiezan por debajo de la barra de estado y de la barra de avisos', () => {
+    for (const clase of ['pt-cabecera', 'pt-cabecera-compacta']) {
+      const r = regla(clase)
+      expect(r, clase).toMatch(/env\(safe-area-inset-top\)/)
+      expect(r, clase).toMatch(/var\(--alto-barra-avisos/)
+    }
+    for (const clase of ['pb-nav', 'pb-nav-alto']) {
+      expect(regla(clase), clase).toMatch(/env\(safe-area-inset-bottom\)/)
+    }
+  })
+
+  it('ninguna página usa los rellenos fijos de antes (pt-12/pt-14 arriba, pb-24/pb-28 abajo, bottom-20)', () => {
+    const paginas = readdirSync(join(SRC, 'pages')).filter((f) => f.endsWith('.tsx'))
+    for (const f of paginas) {
+      const codigo = leer(join('pages', f))
+      expect(codigo, f).not.toMatch(/\b(pt-1[24]|pb-2[48]|bottom-20)\b/)
+    }
+  })
+
+  it('la banda bajo la barra de estado es opaca, del color del fondo y mide la zona segura', () => {
+    render(<FondoBarraEstado />)
+    const banda = screen.getByTestId('fondo-barra-estado')
+    expect(banda).toHaveClass('fixed', 'top-0', 'bg-dorfin-bg', 'h-[env(safe-area-inset-top)]')
+    expect(banda.className).not.toMatch(/bg-dorfin-bg\/|backdrop/)
+  })
+})
+
+describe('3. Avisos (sección 3.2)', () => {
+  /** Opaco: rgb(...) o #rrggbb, nunca rgba con alfa < 1 ni transparent. */
+  const esOpaco = (color: string) => /^(#[0-9a-f]{6}|rgb\(\d+, \d+, \d+\))$/i.test(color)
+
+  async function mostrar(tipo: 'success' | 'error' | 'blank', texto: string) {
+    render(<Avisos />)
+    act(() => { if (tipo === 'blank') toast(texto); else toast[tipo](texto) })
+    const mensaje = await screen.findByText(texto)
+    return mensaje.parentElement as HTMLElement // la «barra» del aviso, con su estilo
+  }
+
+  it('el contenedor se coloca 8 px por debajo de la zona segura superior, no a 16 px del borde', () => {
+    expect(ESTILO_CONTENEDOR_AVISOS.top).toBe('calc(env(safe-area-inset-top) + 8px)')
+    render(<Avisos />)
+    const contenedor = document.querySelector('[data-rht-toaster]') as HTMLElement
+    // jsdom descarta env(); lo que importa es que ya no quede el 16px por defecto.
+    expect(contenedor.style.top).not.toBe('16px')
+    // Por encima de la banda de la barra de estado y de la barra de avisos (z-55/56).
+    expect(Number(contenedor.style.zIndex)).toBeGreaterThan(56)
+    cleanup()
+  })
+
+  for (const [tipo, borde] of [['success', 'rgb(57, 255, 20)'], ['error', 'rgb(255, 68, 68)'], ['blank', 'rgb(124, 92, 191)']] as const) {
+    it(`aviso «${tipo}»: fondo opaco, texto claro, borde visible y sin blur`, async () => {
+      const barra = await mostrar(tipo, `aviso ${tipo}`)
+      expect(esOpaco(barra.style.background), barra.style.background).toBe(true)
+      expect(barra.style.background).toBe('rgb(36, 30, 58)')
+      expect(barra.style.color).toBe('rgb(240, 238, 248)')
+      expect(barra.style.border).toBe(`1px solid ${borde}`)
+      expect(barra.style.backdropFilter ?? '').toBe('')
+      expect(contraste('#F0EEF8', COLORES.surface)).toBeGreaterThanOrEqual(4.5)
+      cleanup()
+      act(() => toast.remove())
+    })
+  }
+})
+
+describe('4. Barra de avisos: «Sin conexión» y series pendientes juntas (sección 3.3)', () => {
+  afterEach(async () => {
+    cleanup()
+    useRedStore.setState({ sinRespuesta: false })
+    await db.series_pendientes.clear()
+    await refrescarCola()
+    delete (HTMLElement.prototype as { offsetHeight?: number }).offsetHeight
+  })
+
+  async function encolar(n: number) {
+    for (let i = 0; i < n; i++) {
+      const id = `serie-${i}`
+      await db.series_pendientes.add({
+        id_cliente: id, usuario_id: 7, nombre: 'Press banca', creada_en: Date.now() + i, intentos: 0, estado: 'pendiente',
+        cuerpo: { ejercicio_id: 1, nombre_ejercicio: 'Press banca', series: i + 1, repeticiones: 8, rir: 2, anotaciones: '60', fecha: '2026-12-12', id_cliente: id } as never,
+      })
+    }
+  }
+
+  function abrir() {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <BarraAvisos conSinConexion />
+      </QueryClientProvider>,
+    )
+    return screen.getByTestId('barra-avisos')
+  }
+
+  it('sin nada que avisar no se ve ni ocupa sitio', async () => {
+    const barra = abrir()
+    await act(() => refrescarCola())
+    expect(barra).not.toBeVisible()
+    expect(document.documentElement.style.getPropertyValue('--alto-barra-avisos')).toBe('0px')
+  })
+
+  it('franja y píldora van en la misma barra opaca, bajo la barra de estado y sin solaparse', async () => {
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => 38 })
+    await encolar(3)
+    useRedStore.setState({ sinRespuesta: true })
+    const barra = abrir()
+
+    const pildora = await screen.findByRole('button', { name: /3 series pendientes/ })
+    const franja = screen.getByRole('status')
+    expect(franja).toHaveTextContent(/Sin conexión/)
+    expect(barra).toBeVisible()
+    // Las dos dentro de la barra; ninguna fija por su cuenta (antes la píldora tapaba la franja).
+    expect(barra).toContainElement(franja)
+    expect(barra).toContainElement(pildora)
+    expect(franja.closest('.fixed')).toBe(barra)
+    expect(pildora.closest('.fixed')).toBe(barra)
+    // Justo debajo de la barra de estado, opaca y con borde visible frente a la página.
+    expect(barra).toHaveClass('fixed', 'top-[env(safe-area-inset-top)]', 'bg-dorfin-surface', 'border-dorfin-purple')
+    expect(barra.className).not.toMatch(/bg-[\w-]+\/\d+|backdrop/)
+    // Empuja el contenido: publica su alto para .pt-cabecera.
+    await waitFor(() => expect(document.documentElement.style.getPropertyValue('--alto-barra-avisos')).toBe('38px'))
+  })
+
+  it('el texto de la franja y de la píldora pasa AA sobre la barra', () => {
+    expect(contraste(COLORES.text, COLORES.surface)).toBeGreaterThanOrEqual(4.5)
+    expect(contraste('#FDE047', COLORES.card)).toBeGreaterThanOrEqual(4.5) // yellow-300 sobre la píldora
+  })
+
+  it('al dejar de haber avisos, el contenido vuelve a su sitio', async () => {
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => 38 })
+    useRedStore.setState({ sinRespuesta: true })
+    const barra = abrir()
+    await waitFor(() => expect(document.documentElement.style.getPropertyValue('--alto-barra-avisos')).toBe('38px'))
+    act(() => useRedStore.setState({ sinRespuesta: false }))
+    expect(barra).not.toBeVisible()
+    expect(document.documentElement.style.getPropertyValue('--alto-barra-avisos')).toBe('0px')
+  })
+})
+
+describe('5. Hojas inferiores (sección 7)', () => {
+  it('ninguna hoja inferior puede subir hasta la barra de estado (alto máximo ≤ 85vh)', () => {
+    const archivos = [
+      ...readdirSync(join(SRC, 'pages')).map((f) => join('pages', f)),
+      ...readdirSync(join(SRC, 'components/medidas')).map((f) => join('components/medidas', f)),
+    ].filter((f) => f.endsWith('.tsx'))
+    let hojas = 0
+    for (const f of archivos) {
+      for (const [clases] of leer(f).matchAll(/className="fixed bottom-0 left-0 right-0[^"]*rounded-t-3xl[^"]*"/g)) {
+        hojas++
+        const max = clases.match(/max-h-\[(\d+)vh\]/)
+        expect(max, `${f}: ${clases}`).not.toBeNull()
+        expect(Number(max![1]), f).toBeLessThanOrEqual(85)
+      }
+    }
+    expect(hojas).toBeGreaterThanOrEqual(10)
+  })
+})

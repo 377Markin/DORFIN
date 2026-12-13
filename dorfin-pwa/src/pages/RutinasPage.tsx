@@ -246,8 +246,8 @@ export default function RutinasPage() {
   }
 
   return (
-    <div className="min-h-dvh bg-dorfin-bg pb-24">
-      <div className="px-5 pt-14">
+    <div className="min-h-dvh bg-dorfin-bg pb-nav">
+      <div className="px-5 pt-cabecera">
         <div className="flex items-start justify-between">
           <PageHeader title="DORFIN" subtitle="Tus rutinas de entrenamiento" />
           <button
@@ -289,13 +289,16 @@ export default function RutinasPage() {
             const isRestDone = isRest && isFirst
 
             return (
+              // Entrada corta y sin transition-all (ver RutinaDetailPage); la pulsación la
+              // anima framer-motion (whileTap) en vez de active:scale + transition-all.
               <motion.div
                 key={routine.id}
-                initial={{ y: 20, opacity: 0 }}
+                initial={{ y: 6, opacity: 0 }}
                 animate={{ y: 0, opacity: 1 }}
-                transition={{ delay: i * 0.06 }}
+                transition={{ delay: Math.min(i, 5) * 0.03, duration: 0.2 }}
+                whileTap={{ scale: 0.98 }}
                 onClick={() => { if (!isRest) navigate(`/rutinas/${routine.id}`) }}
-                className={`relative rounded-2xl p-5 border-2 cursor-pointer transition-all active:scale-[0.98] ${
+                className={`relative rounded-2xl p-5 border-2 cursor-pointer transition-colors ${
                   isFirst
                     ? 'bg-dorfin-green border-transparent'
                     : isRest

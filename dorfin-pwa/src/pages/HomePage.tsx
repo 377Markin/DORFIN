@@ -14,9 +14,9 @@ export default function HomePage() {
   const isLoading = cargandoRacha || restaurando
 
   return (
-    <div className="min-h-dvh bg-dorfin-bg pb-24">
+    <div className="min-h-dvh bg-dorfin-bg pb-nav">
       {/* Header */}
-      <div className="px-5 pt-14 pb-4">
+      <div className="px-5 pt-cabecera pb-4">
         <p className="text-dorfin-muted text-sm">Hola,</p>
         <h1 className="font-display text-4xl text-dorfin-text tracking-wide">
           {user?.nombre?.toUpperCase() ?? 'ATLETA'} 👋

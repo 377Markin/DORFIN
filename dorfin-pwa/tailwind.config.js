@@ -15,8 +15,13 @@ export default {
           purple:    '#7C5CBF',
           'purple-light': '#A080E0',
           text:      '#F0EEF8',
-          muted:     '#8B84A8',
-          faint:     '#4A4468',
+          // Grises de TEXTO: AA (≥ 4,5:1) sobre bg y card (docs/arquitectura/visibilidad-movil.md).
+          muted:     '#A39CC0',
+          faint:     '#8780A8',
+          // Grises que NO son texto (decoración, estados desactivados a propósito, spinners):
+          // conservan los valores anteriores para no aclarar lo que debe verse apagado.
+          tenue:     '#8B84A8',
+          apagado:   '#4A4468',
         },
         rir: {
           0: '#FF4444',

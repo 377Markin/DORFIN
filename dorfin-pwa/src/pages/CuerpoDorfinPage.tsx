@@ -19,6 +19,7 @@ import {
   ModalAyudaMedida,
   GRUPOS_MEDIDAS,
 } from '@/components/medidas'
+import { COLORES } from '@/lib/colores'
 
 // ── Paleta ────────────────────────────────────────────────────
 const C = {
@@ -140,7 +141,7 @@ function MetodosPanel({ metodos, porcentaje }: { metodos: ResultadoGrasa['metodo
             </div>
             <div className="relative h-1.5 bg-dorfin-surface rounded-full overflow-hidden">
               <div className="absolute top-0 h-full rounded-full"
-                style={{ left: '0%', width: `${pos + 5}%`, background: esResultado ? C.verde : '#4A4468', opacity: esResultado ? 1 : 0.5 }} />
+                style={{ left: '0%', width: `${pos + 5}%`, background: esResultado ? C.verde : COLORES.apagado, opacity: esResultado ? 1 : 0.5 }} />
             </div>
           </div>
         )
@@ -415,7 +416,7 @@ function MetricasPanel({
               onClick={() => onHoverMedida(activeKey === zona.key ? '' : zona.key)}
             >
               <span className="text-[10px]"
-                style={{ color: activeKey === zona.key ? zona.color : '#8B84A8' }}>
+                style={{ color: activeKey === zona.key ? zona.color : COLORES.muted }}>
                 {zona.label}
               </span>
               <span className="text-[10px] font-semibold"
@@ -617,7 +618,7 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso }: Props) {
     <div className="bg-dorfin-bg flex flex-col" style={{ height: '100dvh', overflow: 'hidden' }}>
 
       {/* ── Header ─────────────────────────────────────────── */}
-      <div className="flex-none px-4 pt-12 pb-3 flex items-center justify-between z-10"
+      <div className="flex-none px-4 pt-cabecera-compacta pb-3 flex items-center justify-between z-10"
         style={{ background: 'linear-gradient(180deg, rgba(15,11,30,1) 0%, rgba(15,11,30,0) 100%)' }}>
         <div className="flex items-center gap-3">
           <button onClick={onClose}
@@ -817,7 +818,7 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso }: Props) {
                           onClick={() => handleTap(zona.key)}
                         >
                           <span className="text-[10px]"
-                            style={{ color: activeKey === zona.key ? zona.color : '#8B84A8' }}>
+                            style={{ color: activeKey === zona.key ? zona.color : COLORES.muted }}>
                             {zona.label}
                           </span>
                           <span className="text-[10px] font-semibold"
@@ -968,7 +969,7 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso }: Props) {
               <div className="px-4 space-y-4">
                 {historialRaw.length === 0 ? (
                   <div className="text-center py-16 space-y-3">
-                    <BarChart2 size={40} className="mx-auto text-dorfin-faint" />
+                    <BarChart2 size={40} className="mx-auto text-dorfin-apagado" />
                     <p className="text-dorfin-text font-display text-xl">SIN HISTORIAL</p>
                     <p className="text-dorfin-faint text-sm">Guarda tu primera medición para ver la evolución</p>
                     <button onClick={() => setTab('medidas')} className="btn-primary mt-2">Ingresar medidas</button>
@@ -1182,7 +1183,7 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso }: Props) {
               className="fixed inset-0 bg-black/70 z-[60]" onClick={() => setShowInfo(false)} />
             <motion.div initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }}
               transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-              className="fixed bottom-0 left-0 right-0 z-[70] bg-dorfin-card rounded-t-3xl p-6 pb-10 max-w-md mx-auto">
+              className="fixed bottom-0 left-0 right-0 z-[70] bg-dorfin-card rounded-t-3xl p-6 pb-10 max-w-md mx-auto max-h-[85vh] overflow-y-auto">
               <div className="flex items-center justify-between mb-4">
                 <h2 className="text-dorfin-text font-display text-2xl">¿CÓMO FUNCIONA?</h2>
                 <button onClick={() => setShowInfo(false)}>

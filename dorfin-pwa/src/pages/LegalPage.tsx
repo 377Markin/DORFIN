@@ -22,7 +22,7 @@ export default function LegalPage() {
     <div className="min-h-dvh bg-dorfin-bg flex flex-col">
 
       {/* Header */}
-      <div className="flex-none px-4 pt-12 pb-4 flex items-center gap-3 border-b border-dorfin-border/30">
+      <div className="flex-none px-4 pt-cabecera-compacta pb-4 flex items-center gap-3 border-b border-dorfin-border/30">
         <button
           onClick={() => navigate(-1)}
           className="w-9 h-9 rounded-xl bg-dorfin-surface border border-dorfin-border flex items-center justify-center"
@@ -35,7 +35,7 @@ export default function LegalPage() {
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-5 py-6 space-y-4 pb-24">
+      <div className="flex-1 overflow-y-auto px-5 py-6 space-y-4 pb-nav">
 
         {/* Estado del consentimiento */}
         {fechaAceptacion && (

@@ -17,6 +17,7 @@ import { useNavigate } from 'react-router-dom'
 import { useMesocicloActivo } from '@/lib/hooks'
 import { mesociclosApi } from '@/lib/api'
 import type { PersonalRecord } from '@/types'
+import { COLORES } from '@/lib/colores'
 
 const METAS = [
   'Hipertrofia', 'Definición', 'Fuerza', 'Powerlifting',
@@ -74,7 +75,7 @@ function SparklineChart({ data }: { data: { semana: string; volumen: number }[] 
         <path d={path} fill="none" stroke="#39FF14" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
         {pts.map((p, i) => <circle key={i} cx={p.x} cy={p.y} r="3" fill="#39FF14" />)}
         {data.map((d, i) => (
-          <text key={i} x={pts[i].x} y={h - 2} fontSize="9" fill="#4A4468" textAnchor="middle">{d.semana}</text>
+          <text key={i} x={pts[i].x} y={h - 2} fontSize="9" fill={COLORES.faint} textAnchor="middle">{d.semana}</text>
         ))}
       </svg>
     </div>
@@ -324,7 +325,7 @@ function MesocicloStats({ meso }: { meso: any }) {
                       semanaComp === i
                         ? 'bg-dorfin-green/20 border-dorfin-green text-dorfin-green'
                         : i === semanaBase
-                        ? 'border-dorfin-border/30 text-dorfin-faint/30'
+                        ? 'border-dorfin-border/30 text-dorfin-apagado/30'
                         : 'border-dorfin-border text-dorfin-faint'
                     }`}>
                     S{h.semana}
@@ -418,7 +419,7 @@ function ResetPasswordFlow({ email, onClose }: { email: string; onClose: () => v
         className="w-full flex items-center justify-center gap-2 border border-dorfin-border rounded-2xl py-3 text-dorfin-muted text-sm font-medium hover:border-dorfin-purple hover:text-dorfin-text transition-colors"
       >
         {loading
-          ? <span className="w-4 h-4 border-2 border-dorfin-muted/40 border-t-dorfin-muted rounded-full animate-spin" />
+          ? <span className="w-4 h-4 border-2 border-dorfin-tenue/40 border-t-dorfin-tenue rounded-full animate-spin" />
           : '🔑 Cambiar contraseña'
         }
       </button>
@@ -546,8 +547,8 @@ export default function PerfilPage() {
   })
 
   return (
-    <div className="min-h-dvh bg-dorfin-bg pb-24">
-      <div className="px-5 pt-14 pb-6">
+    <div className="min-h-dvh bg-dorfin-bg pb-nav">
+      <div className="px-5 pt-cabecera pb-6">
         <div className="flex justify-end mb-2">
           <button onClick={() => setShowSettings(true)} className="p-2 rounded-xl hover:bg-dorfin-surface transition-colors">
             <Settings size={20} className="text-dorfin-muted" />

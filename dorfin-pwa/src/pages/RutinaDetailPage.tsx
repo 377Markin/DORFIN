@@ -196,9 +196,9 @@ export default function RutinaDetailPage() {
   }, [todosCompletos])
 
   return (
-    <div className="min-h-dvh bg-dorfin-bg pb-24">
-      <div className="px-5 pt-14 pb-4">
-        <button onClick={() => navigate(-1)} className="flex items-center gap-2 text-dorfin-muted text-sm mb-4">
+    <div className="min-h-dvh bg-dorfin-bg pb-nav">
+      <div className="px-5 pt-cabecera pb-4">
+        <button onClick={() => navigate(-1)} className="flex items-center gap-2 text-dorfin-muted text-sm min-h-11 -my-3 mb-1">
           <ChevronLeft size={16} /> Mis rutinas
         </button>
 
@@ -251,13 +251,17 @@ export default function RutinaDetailPage() {
             {ejercicios?.map((ej, i) => {
               const hecho = completados.includes(ej.id)
               return (
+                // Sin desplazamiento horizontal ni transition-all: framer-motion anima la entrada
+                // (opacidad y 6 px en vertical) y el CSS solo los colores al marcar «hecho».
+                // Con x y transition-all las tarjetas se veían en escalera y de anchos distintos
+                // (docs/arquitectura/visibilidad-movil.md, 2.4).
                 <motion.div
                   key={ej.id}
-                  initial={{ x: -20, opacity: 0 }}
-                  animate={{ x: 0, opacity: 1 }}
-                  transition={{ delay: i * 0.05 }}
-                  className={`card p-4 flex items-center gap-4 transition-all border-2 ${
-                    hecho ? 'border-dorfin-green/50 bg-dorfin-green/5' : 'border-dorfin-purple/30'
+                  initial={{ y: 6, opacity: 0 }}
+                  animate={{ y: 0, opacity: 1 }}
+                  transition={{ delay: Math.min(i, 5) * 0.03, duration: 0.2 }}
+                  className={`card p-4 flex items-center gap-4 transition-colors border-2 ${
+                    hecho ? 'border-dorfin-green/50 bg-dorfin-green/5' : 'border-dorfin-purple/90'
                   }`}
                 >
                   <button
