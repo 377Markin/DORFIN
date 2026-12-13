@@ -618,7 +618,7 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso }: Props) {
     <div className="bg-dorfin-bg flex flex-col" style={{ height: '100dvh', overflow: 'hidden' }}>
 
       {/* ── Header ─────────────────────────────────────────── */}
-      <div className="flex-none px-4 pt-12 pb-3 flex items-center justify-between z-10"
+      <div className="flex-none px-4 pt-cabecera-compacta pb-3 flex items-center justify-between z-10"
         style={{ background: 'linear-gradient(180deg, rgba(15,11,30,1) 0%, rgba(15,11,30,0) 100%)' }}>
         <div className="flex items-center gap-3">
           <button onClick={onClose}

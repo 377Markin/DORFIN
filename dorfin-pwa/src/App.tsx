@@ -9,6 +9,7 @@ import ConsentModal from '@/components/ConsentModal'
 import { SincronizadorSeries, IndicadorPendientes } from '@/components/shared/SeriesPendientes'
 import { ProveedorConsultas } from '@/components/shared/ProveedorConsultas'
 import { IndicadorSinConexion } from '@/components/shared/IndicadorSinConexion'
+import { FondoBarraEstado } from '@/components/shared/FondoBarraEstado'
 import { useConsentStore } from '@/lib/stores/consentStore'
 import { useAuthStore } from '@/lib/stores/authStore'
 
@@ -92,6 +93,7 @@ export default function App() {
         <div className="max-w-md mx-auto relative min-h-dvh">
           <AppLayout />
         </div>
+        <FondoBarraEstado />
         <Toaster
           position="top-center"
           toastOptions={{

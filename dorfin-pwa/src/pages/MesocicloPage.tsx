@@ -894,9 +894,9 @@ export default function MesocicloPage() {
   const colorCat = resultadoGrasa ? getColorCategoria(resultadoGrasa.categoria) : '#39FF14'
 
   return (
-    <div className="min-h-dvh bg-dorfin-bg pb-24">
+    <div className="min-h-dvh bg-dorfin-bg pb-nav">
       {/* Header */}
-      <div className="px-5 pt-14 flex items-start justify-between">
+      <div className="px-5 pt-cabecera flex items-start justify-between">
         <PageHeader title="MESOCICLO" subtitle="Tu ciclo de entrenamiento" />
         <button onClick={() => setShowCuerpoPage(true)}
           className="mt-1 flex items-center gap-2 bg-dorfin-surface border border-dorfin-purple/40 rounded-xl px-3 py-2 hover:border-dorfin-purple transition-colors active:scale-95">

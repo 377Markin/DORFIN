@@ -25,7 +25,7 @@ export default function PrivacyPage() {
     <div className="min-h-dvh bg-dorfin-bg flex flex-col">
 
       {/* Header */}
-      <div className="flex-none px-4 pt-12 pb-4 flex items-center gap-3 border-b border-dorfin-border/30">
+      <div className="flex-none px-4 pt-cabecera-compacta pb-4 flex items-center gap-3 border-b border-dorfin-border/30">
         <button
           onClick={handleBack}
           className="w-9 h-9 rounded-xl bg-dorfin-surface border border-dorfin-border flex items-center justify-center"

@@ -246,8 +246,8 @@ export default function RutinasPage() {
   }
 
   return (
-    <div className="min-h-dvh bg-dorfin-bg pb-24">
-      <div className="px-5 pt-14">
+    <div className="min-h-dvh bg-dorfin-bg pb-nav">
+      <div className="px-5 pt-cabecera">
         <div className="flex items-start justify-between">
           <PageHeader title="DORFIN" subtitle="Tus rutinas de entrenamiento" />
           <button

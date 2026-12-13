@@ -2,6 +2,10 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Alto de la barra «Sin conexión / series pendientes» (BarraAvisos lo actualiza; 0 si no se ve).
+   Las cabeceras lo suman para que la barra empuje el contenido en vez de taparlo. */
+:root { --alto-barra-avisos: 0px; }
+
 @layer base {
   * { -webkit-tap-highlight-color: transparent; }
 
@@ -62,4 +66,18 @@
   .nav-tab.active {
     @apply text-dorfin-green;
   }
+
+  /* Zonas seguras del iPhone (docs/arquitectura/visibilidad-movil.md). Con
+     black-translucent la web se pinta bajo la barra de estado y el indicador de inicio:
+     las cabeceras empiezan por debajo de la barra de estado (y de la BarraAvisos) y el
+     contenido termina por encima de la barra de navegación. */
+  .pt-cabecera {
+    padding-top: calc(max(3.5rem, env(safe-area-inset-top) + 0.75rem) + var(--alto-barra-avisos, 0px));
+  }
+  .pt-cabecera-compacta {
+    padding-top: calc(max(3rem, env(safe-area-inset-top) + 0.5rem) + var(--alto-barra-avisos, 0px));
+  }
+  .pb-nav { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
+  .pb-nav-alto { padding-bottom: calc(7rem + env(safe-area-inset-bottom)); }
+  .safe-area-pb { padding-bottom: env(safe-area-inset-bottom); }
 }

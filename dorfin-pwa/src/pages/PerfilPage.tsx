@@ -547,8 +547,8 @@ export default function PerfilPage() {
   })
 
   return (
-    <div className="min-h-dvh bg-dorfin-bg pb-24">
-      <div className="px-5 pt-14 pb-6">
+    <div className="min-h-dvh bg-dorfin-bg pb-nav">
+      <div className="px-5 pt-cabecera pb-6">
         <div className="flex justify-end mb-2">
           <button onClick={() => setShowSettings(true)} className="p-2 rounded-xl hover:bg-dorfin-surface transition-colors">
             <Settings size={20} className="text-dorfin-muted" />

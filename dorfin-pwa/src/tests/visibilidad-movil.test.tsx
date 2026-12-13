@@ -6,9 +6,23 @@
  * las capturas «antes/después» hechas con Playwright fuera del repositorio.
  */
 import { describe, it, expect } from 'vitest'
-import { resolve } from 'node:path'
+import { readFileSync, readdirSync } from 'node:fs'
+import { resolve, join } from 'node:path'
+import { render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { pathToFileURL } from 'node:url'
 import { COLORES } from '@/lib/colores'
+import { BottomNav } from '@/components/shared/BottomNav'
+import { FondoBarraEstado } from '@/components/shared/FondoBarraEstado'
+
+const SRC = resolve(__dirname, '..')
+const leer = (ruta: string) => readFileSync(join(SRC, ruta), 'utf8')
+const css = leer('index.css')
+/** Regla de una clase de index.css (sin anidar). */
+function regla(clase: string): string {
+  const m = css.match(new RegExp(`\\.${clase}\\s*\\{([^}]*)\\}`))
+  return m ? m[1] : ''
+}
 
 // ── Contraste WCAG 2.x ────────────────────────────────────────
 function luminancia(hex: string): number {
@@ -55,5 +69,39 @@ describe('1. Contraste de los grises (sección 3.5)', () => {
     for (const k of Object.keys(COLORES) as (keyof typeof COLORES)[]) {
       expect(COLORES[k].toUpperCase(), k).toBe(c[k].toUpperCase())
     }
+  })
+})
+
+describe('2. Zonas seguras (sección 3.1 y 3.4)', () => {
+  it('safe-area-pb existe y da a la barra inferior el margen del indicador de inicio', () => {
+    expect(regla('safe-area-pb')).toMatch(/padding-bottom:\s*env\(safe-area-inset-bottom\)/)
+    render(<MemoryRouter><BottomNav /></MemoryRouter>)
+    expect(screen.getByRole('navigation')).toHaveClass('safe-area-pb')
+  })
+
+  it('las cabeceras empiezan por debajo de la barra de estado y de la barra de avisos', () => {
+    for (const clase of ['pt-cabecera', 'pt-cabecera-compacta']) {
+      const r = regla(clase)
+      expect(r, clase).toMatch(/env\(safe-area-inset-top\)/)
+      expect(r, clase).toMatch(/var\(--alto-barra-avisos/)
+    }
+    for (const clase of ['pb-nav', 'pb-nav-alto']) {
+      expect(regla(clase), clase).toMatch(/env\(safe-area-inset-bottom\)/)
+    }
+  })
+
+  it('ninguna página usa los rellenos fijos de antes (pt-12/pt-14 arriba, pb-24/pb-28 abajo, bottom-20)', () => {
+    const paginas = readdirSync(join(SRC, 'pages')).filter((f) => f.endsWith('.tsx'))
+    for (const f of paginas) {
+      const codigo = leer(join('pages', f))
+      expect(codigo, f).not.toMatch(/\b(pt-1[24]|pb-2[48]|bottom-20)\b/)
+    }
+  })
+
+  it('la banda bajo la barra de estado es opaca, del color del fondo y mide la zona segura', () => {
+    render(<FondoBarraEstado />)
+    const banda = screen.getByTestId('fondo-barra-estado')
+    expect(banda).toHaveClass('fixed', 'top-0', 'bg-dorfin-bg', 'h-[env(safe-area-inset-top)]')
+    expect(banda.className).not.toMatch(/bg-dorfin-bg\/|backdrop/)
   })
 })

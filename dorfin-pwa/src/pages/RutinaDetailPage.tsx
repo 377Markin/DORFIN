@@ -196,9 +196,9 @@ export default function RutinaDetailPage() {
   }, [todosCompletos])
 
   return (
-    <div className="min-h-dvh bg-dorfin-bg pb-24">
-      <div className="px-5 pt-14 pb-4">
-        <button onClick={() => navigate(-1)} className="flex items-center gap-2 text-dorfin-muted text-sm mb-4">
+    <div className="min-h-dvh bg-dorfin-bg pb-nav">
+      <div className="px-5 pt-cabecera pb-4">
+        <button onClick={() => navigate(-1)} className="flex items-center gap-2 text-dorfin-muted text-sm min-h-11 -my-3 mb-1">
           <ChevronLeft size={16} /> Mis rutinas
         </button>
 

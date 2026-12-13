@@ -105,7 +105,7 @@ function RestTimer({ seconds, onStop, label = 'Descanso' }: { seconds: number; o
   const secs = seconds % 60
   return (
     <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 20 }}
-      className="fixed bottom-20 left-4 right-4 mx-auto bg-dorfin-card border border-dorfin-green/30 rounded-2xl p-4 flex items-center gap-4 shadow-glow-sm z-40" style={{ maxWidth: 'calc(100vw - 2rem)' }}>
+      className="fixed left-4 right-4 mx-auto bg-dorfin-card border border-dorfin-green/30 rounded-2xl p-4 flex items-center gap-4 shadow-glow-sm z-40" style={{ maxWidth: 'calc(100vw - 2rem)', bottom: 'calc(5rem + env(safe-area-inset-bottom))' }}>
       <Clock size={20} className="text-dorfin-green shrink-0" />
       <div className="flex-1">
         <p className="text-dorfin-muted text-xs">{label}</p>
@@ -295,7 +295,7 @@ export default function EjercicioPage() {
 
   if (!exercise) {
     return (
-      <div className="min-h-dvh bg-dorfin-bg px-5 pt-14">
+      <div className="min-h-dvh bg-dorfin-bg px-5 pt-cabecera">
         <Skeleton className="h-8 w-40 mb-4" />
         <Skeleton className="h-20 w-full mb-4" />
         <Skeleton className="h-40 w-full" />
@@ -304,8 +304,8 @@ export default function EjercicioPage() {
   }
 
   return (
-    <div className="min-h-dvh bg-dorfin-bg pb-28">
-      <div className="px-5 pt-14 pb-2">
+    <div className="min-h-dvh bg-dorfin-bg pb-nav-alto">
+      <div className="px-5 pt-cabecera pb-2">
         <button
           onClick={() => navigate(`/rutinas/${location.state?.rutinaId}`, { replace: true })}
           className="flex items-center gap-2 text-dorfin-muted text-sm mb-3"
