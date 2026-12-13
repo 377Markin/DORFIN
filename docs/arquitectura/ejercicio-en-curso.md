@@ -352,9 +352,25 @@ Todas fallan en `main` y pasan con la rama:
 | 14 | Escrituras: mantener pulsado «+» ~1 s → como mucho 2 escrituras de la clave; `visibilitychange` → `hidden` escribe lo pendiente; abrir el ejercicio sin tocar nada no escribe. | No hay escrituras. |
 | 15 | Foto corrupta, de otra `version` o de otro usuario en la clave → se ignora y se borra; la pantalla arranca normal. | — |
 | 16 | D5: con una foto con series efectivas hechas, entrar en otro ejercicio pregunta; «Cancelar» no navega; aceptar descarta la foto (no las series). Sin series hechas, no pregunta. | No pregunta. |
+| 17 | El ejercicio de la foto ya no está en la rutina → al cargar la rutina, la foto se descarta. | No hay foto. |
 
 Las de `registro-offline.test.tsx` y `lectura-offline.test.tsx` que leen `restTimerActive` y
-`activeExercise` del store se adaptan a la API nueva sin cambiar lo que comprueban.
+`activeExercise` del store se adaptan a la API nueva sin cambiar lo que comprueban. Además, al
+implementar:
+
+- `registro-offline`, «localStorage solo guarda credenciales»: ahora también está la clave de la
+  foto (D1). La serie sigue viviendo en IndexedDB.
+- `lectura-offline` D1: desde la 2.ª apertura sin red se **retoma** el mismo ejercicio (ya en series
+  efectivas), así que no hay aproximación que saltar; sigue comprobando que la caché sobrevive y que
+  cada apertura encola una serie.
+- **Fallo encontrado por las pruebas 2, 7 y 8 de `registro-offline`:** con la foto escrita antes de
+  encolar, durante unos milisegundos la serie no está en la cola y `EstadoSeries` la mostraba como
+  «✓ sincronizada» (`estadoDeSerie` da «sincronizada» a lo que no está en la cola). Corregido: lo que
+  sigue en `registrando` cuenta como pendiente.
+
+Encontrado y **no corregido** (no se pidió): al mantener pulsado «+» o «−», `NumericStepper` repite
+siempre el mismo valor (`value` queda fijo en el `setInterval`, `EjercicioPage.tsx`, `startHold`):
+sube o baja un solo paso, no sigue contando.
 
 **En el iPhone** (después del PR, con la PWA instalada): (1) serie 2 hecha, cambiar el peso, ir a
 otra app 2 min y volver → mismo punto y descanso real; (2) bloquear 5 min en mitad de un descanso →
