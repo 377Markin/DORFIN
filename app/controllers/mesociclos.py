@@ -3,7 +3,10 @@ from sqlalchemy.orm import Session
 from typing import List
 from datetime import date
 
-from app.schemas.training import MesocicloCreate, MesocicloResponse
+from app.schemas.training import (
+    MesocicloCreate, MesocicloUpdate, MesocicloExtender, MesocicloResponse,
+    duracion_valida, mensaje_duracion,
+)
 from app.models.mesociclo import Mesociclo
 from app.utils.deps import get_db, get_current_user
 from app.utils.zona_horaria import hoy_usuario
@@ -37,6 +40,9 @@ def create_mesociclo(
         fecha_inicio=body.fecha_inicio,
         peso_inicial=body.peso_inicial,
         medidas=body.medidas or {},
+        meta=body.meta,
+        duracion_semanas=body.duracion_semanas,
+        frecuencia_medidas=body.frecuencia_medidas,
     )
     db.add(meso)
     db.commit()
@@ -109,7 +115,7 @@ def agregar_medidas(
 @router.put("/{meso_id}", response_model=MesocicloResponse)
 def update_mesociclo(
     meso_id: int,
-    body: MesocicloCreate,
+    body: MesocicloUpdate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -120,12 +126,20 @@ def update_mesociclo(
     )
     if not meso:
         raise HTTPException(status_code=404, detail="Mesociclo no encontrado")
+    frecuencia = body.frecuencia_medidas or meso.frecuencia_medidas
+    duracion = body.duracion_semanas or meso.duracion_semanas
+    # Las opciones del formulario, o la duración ya guardada (mesociclo.md, 3.1).
+    if duracion != meso.duracion_semanas and not duracion_valida(duracion, frecuencia):
+        raise HTTPException(status_code=422, detail=[{
+            "type": "valor_invalido", "loc": ["body", "duracion_semanas"],
+            "msg": mensaje_duracion(frecuencia),
+        }])
     meso.fecha_inicio = body.fecha_inicio
     meso.peso_inicial = body.peso_inicial
     meso.medidas = body.medidas or {}
     meso.meta = body.meta or meso.meta
-    meso.duracion_semanas = body.duracion_semanas or meso.duracion_semanas
-    meso.frecuencia_medidas = body.frecuencia_medidas or meso.frecuencia_medidas
+    meso.duracion_semanas = duracion
+    meso.frecuencia_medidas = frecuencia
     db.commit()
     db.refresh(meso)
     return meso.to_dict()
@@ -133,7 +147,7 @@ def update_mesociclo(
 @router.post("/{meso_id}/extender", response_model=MesocicloResponse)
 def extender_mesociclo(
     meso_id: int,
-    body: dict,
+    body: MesocicloExtender,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -146,11 +160,8 @@ def extender_mesociclo(
     if not meso:
         raise HTTPException(status_code=404, detail="Mesociclo no encontrado")
     
-    semanas_extra = body.get("semanas_extra", 8)
-    nueva_meta = body.get("meta", meso.meta)
-    
-    meso.duracion_semanas = (meso.duracion_semanas or 12) + semanas_extra
-    meso.meta = nueva_meta
+    meso.duracion_semanas = (meso.duracion_semanas or 12) + body.semanas_extra
+    meso.meta = body.meta or meso.meta
     db.commit()
     db.refresh(meso)
     return meso.to_dict()
