@@ -104,13 +104,17 @@ export const routinesApi = {
     return data
   },
 
-  /** Todo lo necesario sin red en una petición. null si el backend aún no lo tiene (404). */
+  /**
+   * Todo lo necesario sin red en una petición. null si el backend aún no lo tiene: el anterior
+   * responde 422 (lee «precarga» como /rutinas/{routine_id}, que no es un entero) o 404.
+   */
   precarga: async (): Promise<PrecargaResponse | null> => {
     try {
       const { data } = await apiClient.get<PrecargaResponse>('/rutinas/precarga')
       return data
     } catch (e) {
-      if (es404(e)) return null
+      const status = (e as AxiosError)?.response?.status
+      if (status === 404 || status === 422) return null
       throw e
     }
   },

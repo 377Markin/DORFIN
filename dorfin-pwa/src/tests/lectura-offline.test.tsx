@@ -18,7 +18,7 @@ import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import { AxiosError, type InternalAxiosRequestConfig, type AxiosResponse } from 'axios'
 import type { PersistedClient } from '@tanstack/react-query-persist-client'
-import { onlineManager, QueryClient as ClienteConsultas, type Query, type QueryClient } from '@tanstack/react-query'
+import { focusManager, onlineManager, QueryClient as ClienteConsultas, type Query, type QueryClient } from '@tanstack/react-query'
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import Dexie from 'dexie'
@@ -789,23 +789,37 @@ describe('F. Precarga de todos los ejercicios (GET /rutinas/precarga, sección 1
     expect(claves).not.toContain('["precarga"]')
   })
 
-  /** Servidor con red que aún no tiene GET /rutinas/precarga (frontend publicado antes que Render). */
-  function servidorSinPrecarga() {
+  /**
+   * Servidor con red que aún no tiene GET /rutinas/precarga (frontend publicado antes que Render).
+   * El backend anterior responde 422 (lee «precarga» como /rutinas/{routine_id} y no es un entero);
+   * se prueba también 404.
+   */
+  function servidorSinPrecarga(status = 422) {
     servidorConRed()
     const base = apiClient.defaults.adapter as (c: InternalAxiosRequestConfig) => Promise<AxiosResponse>
     apiClient.defaults.adapter = (config) => {
       if (config.url === '/rutinas/precarga') {
         peticiones.push('GET /rutinas/precarga')
-        return Promise.reject(http(config, 404))
+        return Promise.reject(http(config, status))
       }
       return base(config)
     }
   }
 
-  it('F2. Backend sin el endpoint (404): una petición, sin reintentos, y con red todo funciona como antes', async () => {
-    servidorSinPrecarga()
-    await soloListaConRed()
-    expect(precargas()).toBe(1) // un 404 no se reintenta
+  it.each([422, 404])('F2. Backend sin el endpoint (%i): una petición, sin reintentos, y con red todo funciona como antes', async (status) => {
+    servidorSinPrecarga(status)
+    const lista = abrirApp('/rutinas')
+    expect(await screen.findByText('Pierna pesada')).toBeInTheDocument()
+    await waitFor(() => expect(precargas()).toBe(1))
+    // Ni reintentos ni una petición nueva cada vez que la app vuelve al primer plano.
+    await new Promise((r) => setTimeout(r, 50))
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+    await new Promise((r) => setTimeout(r, 50))
+    focusManager.setFocused(undefined)
+    expect(precargas()).toBe(1)
+    await waitFor(async () => expect(await cacheGuardada()).toContain('Pierna pesada'))
+    cerrarApp(lista)
     expect(await cacheGuardada()).not.toContain('"ultimo-log"')
 
     const qc = abrirApp(ejercicioDesdeRutina)
@@ -814,7 +828,7 @@ describe('F. Precarga de todos los ejercicios (GET /rutinas/precarga, sección 1
     cerrarApp(qc)
   })
 
-  it('F2-b. Backend sin el endpoint (404): sin red, lo no abierto sigue diciendo la verdad', async () => {
+  it('F2-b. Backend sin el endpoint: sin red, lo no abierto sigue diciendo la verdad', async () => {
     servidorSinPrecarga()
     await soloListaConRed()
     servidorSinRed()
