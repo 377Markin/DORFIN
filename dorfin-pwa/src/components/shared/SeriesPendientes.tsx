@@ -89,7 +89,7 @@ export function IndicadorPendientes() {
                     {p.cuerpo.anotaciones} kg × {p.cuerpo.repeticiones} · RIR {p.cuerpo.rir} · {p.cuerpo.fecha}{' '}
                     {new Date(p.creada_en).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                   </p>
-                  <p className={p.estado === 'rechazada' ? 'text-red-300' : 'text-dorfin-faint'}>
+                  <p className={p.estado === 'rechazada' ? 'text-red-300' : 'text-dorfin-muted'}>
                     {p.estado === 'rechazada' ? `Error: ${p.ultimo_error ?? 'rechazada'}` : sincronizando ? 'enviando…' : 'esperando conexión'}
                   </p>
                 </div>

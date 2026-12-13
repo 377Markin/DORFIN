@@ -406,7 +406,7 @@ export default function EjercicioPage() {
                       </p>
                       <p className="text-dorfin-faint text-xs mt-1">kg</p>
                     </div>
-                    <div className="text-dorfin-faint text-2xl">×</div>
+                    <div className="text-dorfin-apagado text-2xl" aria-hidden="true">×</div>
                     <div className="text-center">
                       <p className="font-display text-5xl text-dorfin-text">{currentWarmup.reps}</p>
                       <p className="text-dorfin-faint text-xs mt-1">reps</p>

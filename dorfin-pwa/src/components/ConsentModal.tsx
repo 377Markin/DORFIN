@@ -96,7 +96,7 @@ export default function ConsentModal() {
             className={`w-full py-3.5 rounded-2xl font-semibold text-sm flex items-center justify-center gap-2 transition-all ${
               puedeAceptar
                 ? 'bg-dorfin-green text-dorfin-bg hover:brightness-110 active:scale-98'
-                : 'bg-dorfin-surface text-dorfin-faint border border-dorfin-border cursor-not-allowed'
+                : 'bg-dorfin-surface text-dorfin-apagado border border-dorfin-border cursor-not-allowed'
             }`}
           >
             {puedeAceptar && <Check size={16} />}

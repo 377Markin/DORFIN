@@ -15,6 +15,7 @@ import { calcularGrasaCorporal, validarMedidas, type MedidasCorporales } from '@
 import { CampoMedidaUnificado, ModalAyudaMedida, GRUPOS_MEDIDAS, CAMPOS_OBLIGATORIOS } from '@/components/medidas'
 import { confianzaANivel, LABEL_PRECISION, COLOR_PRECISION } from '@/types'
 import type { MedidaSnapshot, User } from '@/types'
+import { COLORES } from '@/lib/colores'
 
 const METAS = ['Hipertrofia', 'Definición', 'Fuerza', 'Powerlifting', 'Resistencia', 'Pérdida de peso', 'Mantenimiento']
 
@@ -137,7 +138,7 @@ function SparklineGrasa({ historial }: { historial: { fecha: string; porcentaje?
         {pts.map((p, i) => (
           <g key={i}>
             <circle cx={p.x} cy={p.y} r="3" fill="#39FF14" />
-            <text x={p.x} y={h} fontSize="8" fill="#4A4468" textAnchor="middle">
+            <text x={p.x} y={h} fontSize="8" fill={COLORES.faint} textAnchor="middle">
               {historial[i].fecha.slice(5)}
             </text>
           </g>
@@ -274,7 +275,7 @@ function BarraPrecision({ confianza, metodosActivos }: { confianza: number; meto
       <div className="flex justify-between mb-3">
         {(['baja', 'media', 'alta', 'muy_alta'] as const).map(n => (
           <span key={n} className="text-[9px]" style={{
-            color: n === nivel ? COLOR_PRECISION[n] : '#4A4468',
+            color: n === nivel ? COLOR_PRECISION[n] : COLORES.faint,
             fontWeight: n === nivel ? 700 : 400,
           }}>
             {LABEL_PRECISION[n]}
@@ -867,7 +868,7 @@ export default function MesocicloPage() {
                     </div>
                   )}
                   {!tieneSnap && !puede && semana > 1 && !bloqueadas && (
-                    <Lock size={12} className="text-dorfin-faint mb-0.5" />
+                    <Lock size={12} className="text-dorfin-apagado mb-0.5" />
                   )}
                   <span className={`text-[8px] font-semibold tracking-widest uppercase leading-none
                     ${esCurrent && puede ? 'text-dorfin-bg' : tieneSnap ? 'text-dorfin-green' : 'text-dorfin-muted'}`}>
@@ -948,7 +949,7 @@ export default function MesocicloPage() {
                   <h2 className="font-display text-4xl text-dorfin-text mt-0.5 leading-none">{meso.meta?.toUpperCase()}</h2>
                   <div className="flex items-center gap-2 mt-2">
                     <div className="flex items-center gap-1">
-                      <Calendar size={11} className="text-dorfin-faint" />
+                      <Calendar size={11} className="text-dorfin-apagado" />
                       <span className="text-dorfin-faint text-[11px]">Inicio: {format(fechaInicio, 'd MMM', { locale: es })}</span>
                     </div>
                     <span className="text-dorfin-border">•</span>
