@@ -737,12 +737,16 @@ export default function MesocicloPage() {
     }
   }, [meso])
 
+  // La semana N empieza el día 7·(N−1), igual que «Sem N» (antes se abría cada 5 días:
+  // docs/arquitectura/mesociclo.md, 1.4).
+  const DIAS_POR_SEMANA = 7
+
   function puedeRegistrarSemana(semana: number): boolean {
-    return diasDesdeInicio >= (semana - 1) * 5
+    return diasDesdeInicio >= (semana - 1) * DIAS_POR_SEMANA
   }
 
   function diasParaDesbloquear(semana: number): number {
-    return Math.max(0, (semana - 1) * 5 - diasDesdeInicio)
+    return Math.max(0, (semana - 1) * DIAS_POR_SEMANA - diasDesdeInicio)
   }
 
   function abrirSemana(semana: number) {
