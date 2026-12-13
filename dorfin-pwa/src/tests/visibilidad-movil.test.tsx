@@ -17,6 +17,7 @@ import { COLORES } from '@/lib/colores'
 import { BottomNav } from '@/components/shared/BottomNav'
 import { FondoBarraEstado } from '@/components/shared/FondoBarraEstado'
 import { Avisos, ESTILO_CONTENEDOR_AVISOS } from '@/components/shared/Avisos'
+import { TemporizadorDescanso, VARIABLE_ALTO_TEMPORIZADOR } from '@/components/shared/TemporizadorDescanso'
 import { BarraAvisos } from '@/components/shared/BarraAvisos'
 import { useRedStore } from '@/lib/red'
 import { db } from '@/lib/db'
@@ -99,7 +100,8 @@ describe('2. Zonas seguras (sección 3.1 y 3.4)', () => {
   it('las cabeceras empiezan por debajo de la barra de estado y de la barra de avisos', () => {
     for (const clase of ['pt-cabecera', 'pt-cabecera-compacta']) {
       const r = regla(clase)
-      expect(r, clase).toMatch(/env\(safe-area-inset-top\)/)
+      // --alto-zona-superior = zona segura + holgura (sección 10)
+      expect(r, clase).toMatch(/var\(--alto-zona-superior\)/)
       expect(r, clase).toMatch(/var\(--alto-barra-avisos/)
     }
     for (const clase of ['pb-nav', 'pb-nav-alto']) {
@@ -115,11 +117,64 @@ describe('2. Zonas seguras (sección 3.1 y 3.4)', () => {
     }
   })
 
-  it('la banda bajo la barra de estado es opaca, del color del fondo y mide la zona segura', () => {
+  it('la banda bajo la barra de estado es opaca, del color del fondo y cubre zona segura + holgura', () => {
     render(<FondoBarraEstado />)
     const banda = screen.getByTestId('fondo-barra-estado')
-    expect(banda).toHaveClass('fixed', 'top-0', 'bg-dorfin-bg', 'h-[env(safe-area-inset-top)]')
+    expect(banda).toHaveClass('fixed', 'top-0', 'bg-dorfin-bg', 'h-[var(--alto-zona-superior)]')
     expect(banda.className).not.toMatch(/bg-dorfin-bg\/|backdrop/)
+  })
+})
+
+// ── Franja que iOS 27 difumina bajo la barra de estado (sección 10) ──────────
+// Evalúa una expresión CSS de index.css con una zona segura dada: env(), var(), calc(),
+// min(), max(), rem y px. Suficiente para las reglas de este archivo.
+function evaluarCss(expr: string, insetTop: number, vars: Record<string, string> = {}, insetBottom = 0): number {
+  const raiz = (css.match(/:root\s*\{([^}]*)\}/) ?? ['', ''])[1]
+  const definidas: Record<string, string> = { '--alto-barra-avisos': '0px', '--alto-temporizador': '0px', ...vars }
+  for (const [, k, v] of raiz.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) if (!(k in vars)) definidas[k] = v.trim()
+  let e = expr
+  for (let i = 0; i < 10 && /var\(/.test(e); i++) {
+    e = e.replace(/var\((--[\w-]+)(?:,\s*([^()]*))?\)/g, (_, k, porDefecto) => `(${definidas[k] ?? porDefecto ?? 'NaN'})`)
+  }
+  e = e.replace(/env\(safe-area-inset-top\)/g, String(insetTop))
+    .replace(/env\(safe-area-inset-bottom\)/g, String(insetBottom))
+    .replace(/([\d.]+)rem/g, (_, n) => String(Number(n) * 16))
+    .replace(/([\d.]+)px/g, '$1')
+    .replace(/calc\(/g, '(').replace(/\bmin\(/g, 'Math.min(').replace(/\bmax\(/g, 'Math.max(')
+  expect(e.replace(/Math\.(min|max)/g, ''), `expresión no soportada: ${expr}`).toMatch(/^[\d\s.+\-*/(),]+$/)
+  return Function(`return (${e})`)() as number
+}
+/** Fin de la franja borrosa medido en las capturas del iPhone 15 Pro (iOS 27.2.1, zona segura 59 px). */
+const FIN_FRANJA_BORROSA = 81
+
+describe('6. Holgura bajo la zona segura: ningún texto en la franja que difumina iOS (sección 10)', () => {
+  const padding = (clase: string) => regla(clase).match(/padding-top:\s*([^;]+);/)![1]
+
+  it('con la zona segura del iPhone 15 Pro (59 px), las cabeceras empiezan por debajo de la franja', () => {
+    for (const clase of ['pt-cabecera', 'pt-cabecera-compacta']) {
+      expect(evaluarCss(padding(clase), 59), clase).toBeGreaterThanOrEqual(FIN_FRANJA_BORROSA + 4)
+    }
+  })
+
+  it('la banda opaca cubre toda la franja, para que iOS solo difumine el color de fondo', () => {
+    expect(evaluarCss('var(--alto-zona-superior)', 59)).toBeGreaterThanOrEqual(FIN_FRANJA_BORROSA)
+  })
+
+  it('sin zona segura (navegador, Android) no se añade nada: las cabeceras quedan como antes', () => {
+    expect(evaluarCss('var(--alto-zona-superior)', 0)).toBe(0)
+    expect(evaluarCss(padding('pt-cabecera'), 0)).toBe(56)
+    expect(evaluarCss(padding('pt-cabecera-compacta'), 0)).toBe(48)
+  })
+
+  it('la barra de avisos empieza bajo la banda, no dentro de la franja', () => {
+    useColaStore.setState({ pendientes: [] })
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <BarraAvisos conSinConexion={false} />
+      </QueryClientProvider>,
+    )
+    expect(screen.getByTestId('barra-avisos')).toHaveClass('top-[var(--alto-zona-superior)]')
+    cleanup()
   })
 })
 
@@ -134,15 +189,44 @@ describe('3. Avisos (sección 3.2)', () => {
     return mensaje.parentElement as HTMLElement // la «barra» del aviso, con su estilo
   }
 
-  it('el contenedor se coloca 8 px por debajo de la zona segura superior, no a 16 px del borde', () => {
-    expect(ESTILO_CONTENEDOR_AVISOS.top).toBe('calc(env(safe-area-inset-top) + 8px)')
+  it('los avisos salen abajo, encima de la barra inferior y del temporizador (sección 10.3)', async () => {
+    // Arriba tapaban «‹ Volver» y el título, y caían en la franja que difumina iOS.
+    expect(ESTILO_CONTENEDOR_AVISOS.bottom)
+      .toBe('calc(5rem + env(safe-area-inset-bottom) + var(--alto-temporizador, 0px) + 8px)')
+    expect(ESTILO_CONTENEDOR_AVISOS.top).toBeUndefined()
     render(<Avisos />)
+    act(() => { toast('aviso abajo') })
+    const mensaje = await screen.findByText('aviso abajo')
     const contenedor = document.querySelector('[data-rht-toaster]') as HTMLElement
-    // jsdom descarta env(); lo que importa es que ya no quede el 16px por defecto.
-    expect(contenedor.style.top).not.toBe('16px')
-    // Por encima de la banda de la barra de estado y de la barra de avisos (z-55/56).
+    // react-hot-toast ancla cada aviso al borde inferior del contenedor en «bottom-center».
+    const envoltorio = [...contenedor.children].find((e) => e.contains(mensaje)) as HTMLElement
+    expect(envoltorio.style.bottom).toBe('0px')
+    expect(envoltorio.style.top).toBe('')
+    // Por encima de la banda de la barra de estado, la barra de avisos y la barra inferior.
     expect(Number(contenedor.style.zIndex)).toBeGreaterThan(56)
     cleanup()
+    act(() => toast.remove())
+  })
+
+  it('con el iPhone 15 Pro, el aviso queda por encima de la barra inferior y del temporizador', () => {
+    const NAV = 76 + 34          // alto medido de la barra inferior + indicador de inicio
+    const TEMPORIZADOR = 82      // alto medido del temporizador de descanso
+    const fondoTemporizador = 80 + 34 // bottom: calc(5rem + env(safe-area-inset-bottom))
+    const sinTemporizador = evaluarCss(ESTILO_CONTENEDOR_AVISOS.bottom as string, 59, {}, 34)
+    expect(sinTemporizador).toBeGreaterThan(NAV)
+    const conTemporizador = evaluarCss(ESTILO_CONTENEDOR_AVISOS.bottom as string, 59, { '--alto-temporizador': `${TEMPORIZADOR}px` }, 34)
+    expect(conTemporizador).toBeGreaterThanOrEqual(fondoTemporizador + TEMPORIZADOR + 8)
+  })
+
+  it('el temporizador de descanso publica su alto y lo devuelve a 0 al cerrarse', () => {
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => 82 })
+    const raiz = document.documentElement
+    const { unmount } = render(<TemporizadorDescanso seconds={90} onStop={() => {}} />)
+    expect(screen.getByText('1:30')).toBeInTheDocument()
+    expect(raiz.style.getPropertyValue(VARIABLE_ALTO_TEMPORIZADOR)).toBe('82px')
+    unmount()
+    expect(raiz.style.getPropertyValue(VARIABLE_ALTO_TEMPORIZADOR)).toBe('0px')
+    delete (HTMLElement.prototype as { offsetHeight?: number }).offsetHeight
   })
 
   for (const [tipo, borde] of [['success', 'rgb(57, 255, 20)'], ['error', 'rgb(255, 68, 68)'], ['blank', 'rgb(124, 92, 191)']] as const) {
@@ -210,8 +294,8 @@ describe('4. Barra de avisos: «Sin conexión» y series pendientes juntas (secc
     expect(barra).toContainElement(pildora)
     expect(franja.closest('.fixed')).toBe(barra)
     expect(pildora.closest('.fixed')).toBe(barra)
-    // Justo debajo de la barra de estado, opaca y con borde visible frente a la página.
-    expect(barra).toHaveClass('fixed', 'top-[env(safe-area-inset-top)]', 'bg-dorfin-surface', 'border-dorfin-purple')
+    // Justo debajo de la barra de estado y su holgura, opaca y con borde visible frente a la página.
+    expect(barra).toHaveClass('fixed', 'top-[var(--alto-zona-superior)]', 'bg-dorfin-surface', 'border-dorfin-purple')
     expect(barra.className).not.toMatch(/bg-[\w-]+\/\d+|backdrop/)
     // Empuja el contenido: publica su alto para .pt-cabecera.
     await waitFor(() => expect(document.documentElement.style.getPropertyValue('--alto-barra-avisos')).toBe('38px'))

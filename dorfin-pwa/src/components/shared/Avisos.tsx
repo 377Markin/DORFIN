@@ -2,8 +2,9 @@
  * Avisos (react-hot-toast) legibles en el iPhone instalado
  * (docs/arquitectura/visibilidad-movil.md, 3.2).
  *
- * - Siempre 8 px por debajo de la barra de estado: con black-translucent, el «top: 16px» por
- *   defecto los ponía bajo la hora, la batería y la isla dinámica.
+ * - Abajo, 8 px por encima de la barra inferior y del temporizador de descanso (sección 10.3):
+ *   arriba tapaban «‹ Volver» y el título, y caían en la franja que iOS 27 difumina bajo la
+ *   barra de estado. El temporizador publica su alto en --alto-temporizador.
  * - Fondo opaco (surface) y texto claro: 13,8:1. Sin backdrop-filter.
  * - Borde con ≥ 3:1 frente al fondo de la página, para que el aviso no se confunda con ella
  *   (el fondo card sobre bg daba 1,10:1 y parecía transparente).
@@ -17,7 +18,8 @@ export const ROJO = '#FF4444'
 export const MORADO = '#7C5CBF'
 
 export const ESTILO_CONTENEDOR_AVISOS: CSSProperties = {
-  top: 'calc(env(safe-area-inset-top) + 8px)',
+  // 5rem = alto de la barra inferior (BottomNav, sin el indicador de inicio).
+  bottom: 'calc(5rem + env(safe-area-inset-bottom) + var(--alto-temporizador, 0px) + 8px)',
   left: 16,
   right: 16,
 }
@@ -38,7 +40,7 @@ export const ESTILO_AVISO: CSSProperties = {
 export function Avisos() {
   return (
     <Toaster
-      position="top-center"
+      position="bottom-center"
       containerStyle={ESTILO_CONTENEDOR_AVISOS}
       toastOptions={{
         style: ESTILO_AVISO,
