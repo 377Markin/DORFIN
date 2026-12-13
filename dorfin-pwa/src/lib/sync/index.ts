@@ -6,15 +6,21 @@ import apiClient from '@/lib/api/client'
 import { useAuthStore } from '@/lib/stores/authStore'
 import { navegadorSinRed } from '@/lib/red'
 import {
-  descartarSerie, encolarSerie, listarCola, nuevoIdCliente, reactivarSerie, sincronizarSeries, cuerpoSerie,
+  descartarSerie, encolarSerie, fechaLocal, listarCola, nuevoIdCliente, reactivarSerie, sincronizarSeries, cuerpoSerie,
   type DatosSerie, type ResultadoSync, type SeriePendiente,
 } from './cola'
+import {
+  encolarCompletado, listarCompletados, momentoLocal, quitarDeLaCola, sincronizarCompletados, type CompletadoPendiente,
+} from './completados'
 
 export * from './cola'
+export * from './completados'
 
 interface ColaState {
   /** Series en la cola local (pendientes o rechazadas). */
   pendientes: SeriePendiente[]
+  /** Días completados (y descansos) en la cola local (docs/arquitectura/ciclo-entrenamiento.md, 7.1). */
+  completados: CompletadoPendiente[]
   /** id_cliente de las series confirmadas por el servidor en esta sesión de la app. */
   sincronizadas: string[]
   /** true en cuanto se ha leído la cola de IndexedDB al menos una vez. */
@@ -25,6 +31,7 @@ interface ColaState {
 
 export const useColaStore = create<ColaState>()(() => ({
   pendientes: [],
+  completados: [],
   sincronizadas: [],
   cargada: false,
   requiereSesion: false,
@@ -38,14 +45,18 @@ const usuarioActual = () => {
 
 export async function refrescarCola(): Promise<void> {
   try {
-    useColaStore.setState({ pendientes: await listarCola(usuarioActual()), cargada: true })
+    const uid = usuarioActual()
+    const [pendientes, completados] = await Promise.all([listarCola(uid), listarCompletados(uid)])
+    useColaStore.setState({ pendientes, completados, cargada: true })
   } catch {
     // IndexedDB no disponible: se mantiene lo último conocido.
     useColaStore.setState({ cargada: true })
   }
 }
 
-type Oyente = (r: ResultadoSync) => void
+/** Series enviadas y, aparte, días completados enviados. */
+export type ResultadoEnvio = ResultadoSync & { completados: CompletadoPendiente[] }
+type Oyente = (r: ResultadoEnvio) => void
 const oyentes = new Set<Oyente>()
 
 /** Avisa cuando el servidor confirma series (para refrescar consultas y avisar al usuario). */
@@ -55,19 +66,22 @@ export function alSincronizar(f: Oyente): () => void {
 }
 
 /** Sincroniza ya las series del usuario con sesión iniciada. Nunca lanza. */
-export async function sincronizarAhora(): Promise<ResultadoSync | null> {
+export async function sincronizarAhora(): Promise<ResultadoEnvio | null> {
   const uid = usuarioActual()
   // Sin sesión, o el teléfono sabe que no hay red: no se intenta (se hará con el evento online).
   if (uid === undefined || navegadorSinRed()) { await refrescarCola(); return null }
   useColaStore.setState({ sincronizando: true })
   try {
-    const r = await sincronizarSeries(uid)
+    const series = await sincronizarSeries(uid)
+    // Los días completados, después de las series (y no con la sesión caducada).
+    const dias = series.detenida === 'sesion' ? { enviados: [], detenida: 'sesion' as const } : await sincronizarCompletados(uid)
+    const r: ResultadoEnvio = { ...series, detenida: series.detenida ?? dias.detenida, completados: dias.enviados }
     useColaStore.setState((s) => ({
       requiereSesion: r.detenida === 'sesion',
       sincronizadas: [...s.sincronizadas, ...r.enviadas.map((e) => e.id_cliente)],
     }))
     await refrescarCola()
-    if (r.enviadas.length) oyentes.forEach((f) => f(r))
+    if (r.enviadas.length || r.completados.length) oyentes.forEach((f) => f(r))
     return r
   } catch {
     await refrescarCola()
@@ -93,7 +107,7 @@ export async function registrarSerie(nombre: string, datos: DatosSerie): Promise
     const cuerpo = cuerpoSerie(datos, new Date(), nuevoIdCliente())
     await apiClient.post('/training-logs/', cuerpo) // si también falla, lanza: no se marca como hecha
     useColaStore.setState((s) => ({ sincronizadas: [...s.sincronizadas, cuerpo.id_cliente] }))
-    oyentes.forEach((f) => f({ enviadas: [] }))
+    oyentes.forEach((f) => f({ enviadas: [], completados: [] }))
     console.warn('DORFIN: la cola local falló; la serie se envió directamente', errLocal)
     return { id_cliente: cuerpo.id_cliente, enCola: false }
   }
@@ -101,6 +115,36 @@ export async function registrarSerie(nombre: string, datos: DatosSerie): Promise
 
 export async function descartar(idCliente: string) {
   await descartarSerie(idCliente)
+  await quitarDeLaCola(idCliente) // si era un día completado
+  await refrescarCola()
+}
+
+/**
+ * Completa un día (o registra un descanso): primero en el teléfono, luego en el servidor.
+ * Si IndexedDB falla, se envía directamente; solo lanza si ambas cosas fallan.
+ */
+export async function registrarCompletado(rutina: { id: number; nombre: string }): Promise<CompletadoPendiente | null> {
+  const uid = usuarioActual()
+  if (uid === undefined) throw new Error('Sin sesión')
+  try {
+    const c = await encolarCompletado(uid, rutina)
+    await refrescarCola()
+    void sincronizarAhora()
+    return c
+  } catch (errLocal) {
+    const ahora = new Date()
+    await apiClient.post('/ciclo/completados', {
+      id_cliente: nuevoIdCliente(), rutina_id: rutina.id, fecha: fechaLocal(ahora), momento: momentoLocal(ahora),
+    })
+    oyentes.forEach((f) => f({ enviadas: [], completados: [] }))
+    console.warn('DORFIN: la cola local falló; el día completado se envió directamente', errLocal)
+    return null
+  }
+}
+
+/** Quita de la cola un día completado que aún no se subió (desmarcar, también sin red). */
+export async function quitarCompletado(idCliente: string) {
+  await quitarDeLaCola(idCliente)
   await refrescarCola()
 }
 
@@ -130,7 +174,9 @@ export function iniciarSincronizador(): () => void {
   window.addEventListener('online', disparar)
   document.addEventListener('visibilitychange', alVolver)
   const intervalo = setInterval(() => {
-    if (!navegadorSinRed() && useColaStore.getState().pendientes.some((p) => p.estado === 'pendiente')) disparar()
+    const { pendientes, completados } = useColaStore.getState()
+    const hay = pendientes.some((p) => p.estado === 'pendiente') || completados.some((c) => c.estado === 'pendiente')
+    if (!navegadorSinRed() && hay) disparar()
   }, sincronizador.intervaloMs)
   disparar()
   return () => {
