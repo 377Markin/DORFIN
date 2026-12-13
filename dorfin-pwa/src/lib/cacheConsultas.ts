@@ -138,25 +138,63 @@ export async function guardarCombinando(usuarioId: number, cliente: PersistedCli
   }
 }
 
+/** Persisters con un guardado programado o en curso: su función para terminarlo ya. */
+const conGuardadoPendiente = new Set<() => Promise<void>>()
+
+/**
+ * Ejecuta ya los guardados programados de todos los persisters y espera a que estén escritos
+ * (también los que se programen mientras tanto). Devuelve cuántos persisters tenían algo
+ * pendiente. Existe para que las pruebas esperen a los guardados pendientes en lugar de a un
+ * tiempo fijo, y que ninguno llegue a la prueba siguiente (docs/arquitectura/pruebas-estables.md).
+ * La app no la usa. Respeta las mismas reglas que el guardado normal (sesión, removeClient).
+ */
+export async function vaciarGuardados(): Promise<number> {
+  let vaciados = 0
+  for (let vuelta = 0; conGuardadoPendiente.size > 0 && vuelta < 10; vuelta++) {
+    const terminar = [...conGuardadoPendiente]
+    vaciados += terminar.length
+    await Promise.all(terminar.map((f) => f()))
+  }
+  return vaciados
+}
+
 export function crearPersister(usuarioId: number): Persister {
   const clave = claveCache(usuarioId)
   let pendiente: PersistedClient | null = null
   let temporizador: ReturnType<typeof setTimeout> | null = null
   // Las escrituras de este persister van en fila (además, la transacción las aísla de otras).
   let cola: Promise<void> = Promise.resolve()
+  // Escrituras en la fila que aún no han terminado (puede haber varias encadenadas).
+  let enCurso = 0
+
+  const sinPendientes = () => {
+    if (!temporizador && !pendiente && enCurso === 0) conGuardadoPendiente.delete(terminarYa)
+  }
 
   const escribir = () => {
     temporizador = null
     const cliente = pendiente
     pendiente = null
     // Si la sesión se cerró entretanto, no se vuelve a escribir lo que se acaba de borrar.
-    if (!cliente || usuarioConSesion() !== usuarioId) return
-    cola = cola.then(() => guardarCombinando(usuarioId, cliente))
+    if (!cliente || usuarioConSesion() !== usuarioId) { sinPendientes(); return }
+    enCurso++
+    cola = cola.then(() => guardarCombinando(usuarioId, cliente)).then(() => { enCurso--; sinPendientes() })
+  }
+
+  /** Para vaciarGuardados: el guardado programado, ahora; y espera a la fila de escrituras. */
+  async function terminarYa() {
+    if (temporizador) {
+      clearTimeout(temporizador)
+      escribir()
+    }
+    await cola
+    sinPendientes()
   }
 
   return {
     persistClient: (cliente) => {
       pendiente = cliente
+      conGuardadoPendiente.add(terminarYa)
       if (!temporizador) temporizador = setTimeout(escribir, persistencia.esperaMs)
     },
     restoreClient: async () => (await db.cache_consultas.get(clave))?.cliente,
@@ -164,6 +202,7 @@ export function crearPersister(usuarioId: number): Persister {
       pendiente = null
       if (temporizador) clearTimeout(temporizador)
       temporizador = null
+      void cola.then(sinPendientes) // sale de vaciarGuardados cuando termine lo que ya estaba en curso
       await db.cache_consultas.delete(clave)
     },
   }

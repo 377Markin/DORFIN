@@ -32,7 +32,7 @@ import { db } from '@/lib/db'
 import { sincronizador, useColaStore, iniciarSincronizador, refrescarCola, type SeriePendiente } from '@/lib/sync'
 import { iniciarEstadoDeRed, useRedStore } from '@/lib/red'
 import {
-  HUELLA_API, MAX_EDAD_CACHE_MS, VERSION_CACHE, claveCache, crearPersister, debePersistir, persistencia,
+  HUELLA_API, MAX_EDAD_CACHE_MS, VERSION_CACHE, claveCache, crearPersister, debePersistir, persistencia, vaciarGuardados,
 } from '@/lib/cacheConsultas'
 import { cerrarSesionLocal } from '@/lib/hooks'
 import { ProveedorConsultas } from '@/components/shared/ProveedorConsultas'
@@ -107,8 +107,12 @@ function modoAvion() {
 // ── La app ────────────────────────────────────────────────────
 type Entrada = string | { pathname: string; state: unknown }
 
+/** QueryClient creados en la prueba en curso (para comprobar que no queda nada vivo al acabar). */
+let clientes: QueryClient[] = []
+
 function abrirApp(entrada: Entrada, { conSincronizador = false, sinReintentos = false } = {}): QueryClient {
   const qc = createQueryClient()
+  clientes.push(qc)
   // sinReintentos: como si ya se hubieran agotado los ~39 s de reintentos (wifi sin salida).
   if (sinReintentos) qc.setDefaultOptions({ queries: { ...qc.getDefaultOptions().queries, retry: false } })
   render(
@@ -142,6 +146,17 @@ function cerrarApp(qc: QueryClient) {
 async function cacheGuardada(usuarioId = 7): Promise<string> {
   const fila = await db.cache_consultas.get(claveCache(usuarioId))
   return fila ? JSON.stringify(fila.cliente) : ''
+}
+
+/**
+ * Espera por condición, no por tiempo (docs/arquitectura/pruebas-estables.md, sección 6): la app
+ * abierta queda quieta, sin consultas en curso ni sincronización, y con la copia del teléfono ya
+ * escrita. No sirve con consultas que siguen reintentando (navigator «online» sin salida).
+ */
+async function enReposo(qc: QueryClient) {
+  await waitFor(() => expect(qc.isFetching()).toBe(0))
+  await waitFor(() => expect(useColaStore.getState().sincronizando).toBe(false))
+  await vaciarGuardados()
 }
 
 /** Sesión con red: Rutinas → Pierna pesada → Sentadilla (como con el dedo). Luego se cierra. */
@@ -183,12 +198,57 @@ beforeEach(async () => {
   useWorkoutStore.getState().resetWorkout()
 })
 
-afterEach(() => {
+/**
+ * Deja todo en reposo al acabar cada prueba, en este orden: desmontar (ya no se programan
+ * guardados), clear() de cada QueryClient de la prueba (destruye sus consultas y cancela sus
+ * reintentos), esperar a que no haya sincronización en curso y escribir ya los guardados
+ * programados de la copia del teléfono.
+ */
+async function dejarEnReposo() {
   cleanup()
+  for (const qc of clientes) qc.clear()
+  await waitFor(() => expect(useColaStore.getState().sincronizando).toBe(false))
+  await vaciarGuardados()
+}
+
+/**
+ * Ninguna prueba deja trabajo vivo que llegue a la siguiente (docs/arquitectura/pruebas-estables.md,
+ * secciones 3, 4 y 6): consultas en curso, en pausa o reintentando, peticiones al servidor
+ * simulado o escrituras de la copia del teléfono. Tras el reposo, se observa una ventana corta
+ * (unos cuantos guardados) en la que no debe llegar nada.
+ */
+async function comprobarReposo() {
+  const prueba = expect.getState().currentTestName
+  const fugas: string[] = []
+  for (const qc of clientes) {
+    for (const q of qc.getQueryCache().getAll()) {
+      if (q.state.fetchStatus !== 'idle') fugas.push(`consulta ${JSON.stringify(q.queryKey)} (${q.state.fetchStatus})`)
+    }
+  }
+  apiClient.defaults.adapter = (config) => {
+    fugas.push(`petición ${config.method?.toUpperCase()} ${config.url}`)
+    return Promise.reject(sinRed(config))
+  }
+  const alEscribir = () => { fugas.push('escritura en cache_consultas') }
+  db.cache_consultas.hook('creating', alEscribir)
+  db.cache_consultas.hook('updating', alEscribir)
+  try {
+    await new Promise((r) => setTimeout(r, persistencia.esperaMs * 4))
+  } finally {
+    db.cache_consultas.hook('creating').unsubscribe(alEscribir)
+    db.cache_consultas.hook('updating').unsubscribe(alEscribir)
+    clientes = []
+  }
+  expect(fugas, `«${prueba}» deja trabajo vivo que llegaría a la prueba siguiente`).toEqual([])
+}
+
+afterEach(async () => {
+  await dejarEnReposo()
   onlineManager.setOnline(true)
   useWorkoutStore.getState().resetWorkout()
   vi.useRealTimers()
   vi.restoreAllMocks()
+  await comprobarReposo()
 })
 
 // ─────────────────────────────────────────────────────────────
@@ -239,6 +299,7 @@ describe('A. Reabrir sin salida a internet (navigator dice «online»)', () => {
     await new Promise((r) => setTimeout(r, 50))
     expect(screen.getByText('102.5KG / 5 REPS / RIR 2')).toBeInTheDocument()
     expect(screen.queryByText(/Sin registro previo/)).not.toBeInTheDocument()
+    await vaciarGuardados()
     expect(await cacheGuardada()).toContain('102.5')
   })
 })
@@ -248,10 +309,11 @@ describe('B. Reabrir en modo avión (navigator.onLine === false)', () => {
     await entrenarConRedYCerrar()
     servidorSinRed()
     modoAvion()
-    abrirApp('/rutinas')
+    const qc = abrirApp('/rutinas')
 
     expect(await screen.findByText('Pierna pesada')).toBeInTheDocument()
     expect(screen.getByText(/Sin conexión · datos de hace/)).toBeInTheDocument()
+    await enReposo(qc)
     await new Promise((r) => setTimeout(r, 100))
     expect(peticiones).toEqual([])
   })
@@ -261,7 +323,7 @@ describe('B. Reabrir en modo avión (navigator.onLine === false)', () => {
     servidorConRed() // el servidor existe, pero el teléfono no tiene red
     peticiones = []
     modoAvion()
-    abrirApp('/rutinas', { conSincronizador: true })
+    const qc = abrirApp('/rutinas', { conSincronizador: true })
 
     fireEvent.click(await screen.findByText('Pierna pesada'))
     fireEvent.click(await screen.findByText('Sentadilla'))
@@ -274,6 +336,7 @@ describe('B. Reabrir en modo avión (navigator.onLine === false)', () => {
     const [serie] = await db.series_pendientes.toArray()
     expect(serie.cuerpo).toMatchObject({ ejercicio_id: 3, anotaciones: '102.5', repeticiones: '5' })
     await waitFor(() => expect(useWorkoutStore.getState().restTimerActive).toBe(true))
+    await enReposo(qc)
     await new Promise((r) => setTimeout(r, 150)) // varios intervalos del sincronizador
     expect(peticiones).toEqual([]) // nada salió a la red
 
@@ -298,7 +361,8 @@ describe('B. Reabrir en modo avión (navigator.onLine === false)', () => {
   it('B4. Las consultas no salen a la red con navigator.onLine === false', async () => {
     servidorSinRed()
     modoAvion()
-    abrirApp('/rutinas')
+    const qc = abrirApp('/rutinas')
+    await enReposo(qc)
     await new Promise((r) => setTimeout(r, 100))
     expect(peticiones).toEqual([])
   })
@@ -388,8 +452,9 @@ describe('C. Sin red y sin nada guardado: mensajes honestos', () => {
     await entrenarConRedYCerrar()
     servidorSinRed()
     modoAvion()
-    abrirApp('/rutinas')
+    const qc = abrirApp('/rutinas')
     fireEvent.click(await screen.findByText('Agregar día'))
+    await enReposo(qc)
     await new Promise((r) => setTimeout(r, 50))
     expect(screen.queryByText('Nueva rutina')).not.toBeInTheDocument()
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
@@ -434,7 +499,8 @@ describe('Caché por usuario, cierre de sesión y versión', () => {
 
     cerrarSesionLocal(qc)
     await waitFor(async () => expect(await db.cache_consultas.get(claveCache(7))).toBeUndefined())
-    await new Promise((r) => setTimeout(r, 50)) // una escritura ya programada no la vuelve a crear
+    await vaciarGuardados() // una escritura ya programada no la vuelve a crear
+    await new Promise((r) => setTimeout(r, 50))
     expect(await db.cache_consultas.get(claveCache(7))).toBeUndefined()
     expect(await db.series_pendientes.count()).toBe(1)
   })
@@ -452,12 +518,13 @@ describe('Caché por usuario, cierre de sesión y versión', () => {
 
   it('cambiar de usuario con la app abierta vacía la memoria antes de restaurar', async () => {
     servidorConRed()
-    abrirApp('/rutinas')
+    const qc = abrirApp('/rutinas')
     expect(await screen.findByText('Pierna pesada')).toBeInTheDocument()
     servidorSinRed()
     modoAvion()
     useAuthStore.getState().setAuth({ id: 8, nombre: 'Otra', email: 'otra@example.com' } as any, 'tok2', 'ref2')
     await waitFor(() => expect(screen.queryByText('Pierna pesada')).not.toBeInTheDocument())
+    await enReposo(qc)
     await new Promise((r) => setTimeout(r, 50))
     expect(await cacheGuardada(8)).not.toContain('Pierna pesada')
   })
@@ -471,9 +538,10 @@ describe('Caché por usuario, cierre de sesión y versión', () => {
     await db.cache_consultas.put({ ...fila, cliente: { ...fila.cliente, ...meta } })
     servidorSinRed()
     modoAvion()
-    abrirApp('/rutinas')
+    const qc = abrirApp('/rutinas')
     await waitFor(() => expect(screen.getByText('Abre DORFIN una vez con internet para tener tus rutinas en el teléfono.')).toBeInTheDocument())
     // Puede quedar una copia nueva (vacía) escrita después; la descartada no vuelve.
+    await enReposo(qc)
     await new Promise((r) => setTimeout(r, 50))
     expect(await cacheGuardada()).not.toContain('Pierna pesada')
   })
@@ -633,7 +701,7 @@ describe('D. Varias aperturas seguidas sin red', () => {
       await waitFor(() => expect(useWorkoutStore.getState().activeExercise).not.toBeNull())
       fireEvent.click(await screen.findByText('Completar serie'))
       await waitFor(async () => expect(await db.series_pendientes.count()).toBe(apertura))
-      await new Promise((r) => setTimeout(r, persistencia.esperaMs * 20))
+      await enReposo(qc) // lo que esta sesión sin red vaya a guardar, ya guardado
 
       expect(peticiones).toEqual([]) // nada salió a la red
       cerrarApp(qc)
@@ -657,7 +725,7 @@ describe('D. Varias aperturas seguidas sin red', () => {
       fireEvent.click(await screen.findByText('Sentadilla'))
       expect(await screen.findByText('102.5KG / 5 REPS / RIR 2')).toBeInTheDocument()
       await waitFor(() => expect(peticiones.some((p) => p.includes('/ultimo/3'))).toBe(true))
-      await new Promise((r) => setTimeout(r, persistencia.esperaMs * 20))
+      await enReposo(qc)
       await cacheIntacta()
       cerrarApp(qc)
     }
@@ -669,7 +737,7 @@ describe('D. Varias aperturas seguidas sin red', () => {
     const qc = abrirApp('/rutinas')
     expect(await screen.findByText('Pierna pesada')).toBeInTheDocument()
     await waitFor(async () => expect(await cacheGuardada()).toContain('Pierna pesada'))
-    await new Promise((r) => setTimeout(r, 50)) // da tiempo a cualquier precarga en segundo plano
+    await enReposo(qc) // también la precarga en segundo plano, guardada
     cerrarApp(qc)
 
     servidorSinRed()
@@ -686,14 +754,16 @@ describe('D. Varias aperturas seguidas sin red', () => {
     const qc = abrirApp('/rutinas')
     expect(await screen.findByText('Pierna pesada')).toBeInTheDocument()
     await waitFor(async () => expect(await cacheGuardada()).toContain('Pierna pesada'))
-    await new Promise((r) => setTimeout(r, 50))
+    await enReposo(qc)
     cerrarApp(qc)
 
     servidorSinRed()
     modoAvion()
-    abrirApp('/rutinas')
+    const qcSinRed = abrirApp('/rutinas')
     fireEvent.click(await screen.findByText('Pierna pesada'))
-    fireEvent.click(await screen.findByText('Sentadilla', {}, { timeout: 500 }))
+    // Sin red, los ejercicios ya están en el teléfono: se ven sin esperar a nada más.
+    await enReposo(qcSinRed)
+    fireEvent.click(screen.getByText('Sentadilla'))
     expect(await screen.findByText('102.5KG / 5 REPS / RIR 2')).toBeInTheDocument()
   })
 })
@@ -718,12 +788,11 @@ describe('E. La copia del teléfono solo mejora (sección 13.1)', () => {
     const fila = await db.cache_consultas.get(claveCache(7))
     return fila?.cliente.clientState.queries.find((q) => q.queryHash === JSON.stringify(clave))?.state.data
   }
-  const escrituras = () => new Promise((r) => setTimeout(r, persistencia.esperaMs * 10))
 
   it('E1. Lo guardado que no está en memoria se conserva', async () => {
     await guardar(cliente(consulta(['routines'], ['guardada'], hace(60)), consulta(['streak'], { racha: 5 }, hace(60))))
     crearPersister(7).persistClient(cliente(consulta(['routines'], ['nueva'], hace(1))))
-    await escrituras()
+    await vaciarGuardados()
     expect(await guardado(['routines'])).toEqual(['nueva'])
     expect(await guardado(['streak'])).toEqual({ racha: 5 })
   })
@@ -731,7 +800,7 @@ describe('E. La copia del teléfono solo mejora (sección 13.1)', () => {
   it('E2. Un dato en memoria más viejo que el guardado no lo pisa; uno más nuevo sí', async () => {
     await guardar(cliente(consulta(['streak'], { racha: 5 }, hace(10)), consulta(['stats'], { total: 1 }, hace(10))))
     crearPersister(7).persistClient(cliente(consulta(['streak'], { racha: 2 }, hace(60)), consulta(['stats'], { total: 9 }, hace(1))))
-    await escrituras()
+    await vaciarGuardados()
     expect(await guardado(['streak'])).toEqual({ racha: 5 })
     expect(await guardado(['stats'])).toEqual({ total: 9 })
   })
@@ -741,7 +810,7 @@ describe('E. La copia del teléfono solo mejora (sección 13.1)', () => {
     const b = crearPersister(7)
     a.persistClient(cliente(consulta(['routines'], ['de A'], hace(1))))
     b.persistClient(cliente(consulta(['streak'], { racha: 5 }, hace(1))))
-    await escrituras()
+    await vaciarGuardados()
     expect(await guardado(['routines'])).toEqual(['de A'])
     expect(await guardado(['streak'])).toEqual({ racha: 5 })
   })
@@ -749,7 +818,7 @@ describe('E. La copia del teléfono solo mejora (sección 13.1)', () => {
   it('E4. Se descarta lo de más de 30 días y lo que no está en la lista, aunque esté guardado', async () => {
     await guardar(cliente(consulta(['routines'], ['vieja'], Date.now() - MAX_EDAD_CACHE_MS - 1000), consulta(['exercises', 'wger'], [], hace(1))))
     crearPersister(7).persistClient(cliente(consulta(['streak'], { racha: 5 }, hace(1))))
-    await escrituras()
+    await vaciarGuardados()
     expect(await guardado(['routines'])).toBeUndefined()
     expect(await guardado(['exercises', 'wger'])).toBeUndefined()
     expect(await guardado(['streak'])).toEqual({ racha: 5 })
@@ -762,7 +831,7 @@ describe('E. La copia del teléfono solo mejora (sección 13.1)', () => {
     modoAvion()
     let qc = abrirApp('/rutinas')
     await waitFor(() => expect(lectura).toHaveBeenCalled())
-    await new Promise((r) => setTimeout(r, persistencia.esperaMs * 20))
+    await enReposo(qc)
     expect(await cacheGuardada()).toContain('Pierna pesada')
     cerrarApp(qc)
 
@@ -790,7 +859,7 @@ describe('F. Precarga de todos los ejercicios (GET /rutinas/precarga, sección 1
     const qc = abrirApp('/rutinas')
     expect(await screen.findByText('Pierna pesada')).toBeInTheDocument()
     await waitFor(async () => expect(await cacheGuardada()).toContain('Pierna pesada'))
-    await new Promise((r) => setTimeout(r, 50))
+    await enReposo(qc)
     cerrarApp(qc)
   }
 
@@ -829,6 +898,7 @@ describe('F. Precarga de todos los ejercicios (GET /rutinas/precarga, sección 1
     expect(await screen.findByText('Pierna pesada')).toBeInTheDocument()
     await waitFor(() => expect(precargas()).toBe(1))
     // Ni reintentos ni una petición nueva cada vez que la app vuelve al primer plano.
+    await enReposo(lista)
     await new Promise((r) => setTimeout(r, 50))
     focusManager.setFocused(false)
     focusManager.setFocused(true)
@@ -888,8 +958,11 @@ describe('F. Precarga de todos los ejercicios (GET /rutinas/precarga, sección 1
       cuerpo: { ejercicio_id: 3, series: 1, repeticiones: '5', rir: 2, descanso: '90s', anotaciones: '107.5', fecha: '2026-12-12', id_cliente: 'id-ficticio-6' },
     })
     navegadorEnLinea = false
-    abrirApp('/rutinas', { conSincronizador: true })
-    expect(await screen.findByText('Pierna pesada', {}, { timeout: 500 }).catch(() => null)).toBeNull() // sin red y sin copia
+    const qc = abrirApp('/rutinas', { conSincronizador: true })
+    // Sin red y sin copia: la pantalla lo dice (ya restaurada y tras intentarlo) y no hay rutinas.
+    expect(await screen.findByText('Abre DORFIN una vez con internet para tener tus rutinas en el teléfono.')).toBeInTheDocument()
+    await enReposo(qc)
+    expect(screen.queryByText('Pierna pesada')).toBeNull()
     navegadorEnLinea = true
     window.dispatchEvent(new Event('online'))
     await waitFor(async () => expect(await db.series_pendientes.count()).toBe(0))
