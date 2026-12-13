@@ -1,10 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from typing import List
+from datetime import date
 
 from app.schemas.training import MesocicloCreate, MesocicloResponse
 from app.models.mesociclo import Mesociclo
 from app.utils.deps import get_db, get_current_user
+from app.utils.zona_horaria import hoy_usuario
 from app.models.user import User
 
 router = APIRouter(prefix="/mesociclos", tags=["Mesociclos"])
@@ -80,6 +82,7 @@ def agregar_medidas(
     body: dict,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    hoy: date = Depends(hoy_usuario),
 ):
     """Agrega un snapshot de medidas corporales al historial."""
     meso = (
@@ -90,9 +93,8 @@ def agregar_medidas(
     if not meso:
         raise HTTPException(status_code=404, detail="Mesociclo no encontrado")
 
-    from datetime import date
     snapshot = {
-        "fecha": str(date.today()),
+        "fecha": str(hoy),  # fecha del usuario, no la del servidor (UTC)
         "semana": body.get("semana", 1),
         "mes": body.get("mes", 1),
         "medidas": body.get("medidas", {}),
