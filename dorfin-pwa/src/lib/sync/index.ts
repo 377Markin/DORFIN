@@ -65,8 +65,32 @@ export function alSincronizar(f: Oyente): () => void {
   return () => { oyentes.delete(f) }
 }
 
-/** Sincroniza ya las series del usuario con sesión iniciada. Nunca lanza. */
-export async function sincronizarAhora(): Promise<ResultadoEnvio | null> {
+let enCurso: Promise<ResultadoEnvio | null> | null = null
+let otraVez = false
+
+/**
+ * Sincroniza ya las series del usuario con sesión iniciada. Nunca lanza.
+ *
+ * Una sola a la vez (incidencia #33): el evento online, visibilitychange, el intervalo, el
+ * montaje y cada serie registrada la disparan, y pueden coincidir. Quien llega mientras hay una
+ * en curso se une a ella y pide otra pasada al terminar (por si trajo una serie nueva). Los
+ * oyentes reciben un aviso por pasada, solo con lo que envió esa pasada: nunca dos avisos de la
+ * misma serie. Todas las llamadas reciben el resultado de la última pasada.
+ */
+export function sincronizarAhora(): Promise<ResultadoEnvio | null> {
+  if (enCurso) { otraVez = true; return enCurso }
+  enCurso = (async () => {
+    let r: ResultadoEnvio | null
+    do {
+      otraVez = false
+      r = await unaPasada()
+    } while (otraVez)
+    return r
+  })().finally(() => { enCurso = null })
+  return enCurso
+}
+
+async function unaPasada(): Promise<ResultadoEnvio | null> {
   const uid = usuarioActual()
   // Sin sesión, o el teléfono sabe que no hay red: no se intenta (se hará con el evento online).
   if (uid === undefined || navegadorSinRed()) { await refrescarCola(); return null }
