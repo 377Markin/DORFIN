@@ -129,8 +129,8 @@ describe('1. Render dormido al completar una serie', () => {
       abrirApp()
       await completarPrimeraSerie()
 
-      await waitFor(() => expect(useWorkoutStore.getState().restTimerActive).toBe(true))
-      expect(useWorkoutStore.getState().activeExercise?.sets[0].completada).toBe(true)
+      await waitFor(() => expect(useWorkoutStore.getState().enCurso?.descanso != null).toBe(true))
+      expect(useWorkoutStore.getState().enCurso?.series[0].completada).toBe(true)
       expect(await screen.findByText('S1 ⏳ pendiente')).toBeInTheDocument()
       await waitFor(() => expect(posts.length).toBeGreaterThanOrEqual(2)) // sigue reintentando
       expect(bd).toHaveLength(0)
@@ -250,8 +250,8 @@ describe('6. Fallo total al guardar', () => {
       await completarPrimeraSerie()
       await waitFor(() => expect(posts).toHaveLength(1)) // intentó el envío directo
       await screen.findByText('Completar serie')
-      expect(useWorkoutStore.getState().activeExercise?.sets[0].completada).toBe(false)
-      expect(useWorkoutStore.getState().restTimerActive).toBe(false)
+      expect(useWorkoutStore.getState().enCurso?.series[0].completada).toBe(false)
+      expect(useWorkoutStore.getState().enCurso?.descanso != null).toBe(false)
       await new Promise((r) => setTimeout(r, 50))
       expect(rechazos).toHaveLength(0)
     } finally {
