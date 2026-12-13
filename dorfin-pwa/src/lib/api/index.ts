@@ -8,7 +8,7 @@ import type {
   TrainingLog, TrainingLogCreate,
   Exercise, Routine, RoutineCreate,
   Mesociclo, MesocicloCreate,
-  UserStats, StreakData,
+  UserStats, StreakData, MedicionGrasaApi,
 } from '@/types'
 
 // ── Training Logs ────────────────────────────────────────────
@@ -236,4 +236,24 @@ export interface PrecargaResponse {
   ultimo_por_ejercicio: Record<string, TrainingLog | null>
   /** Clave: el nombre tal como está guardado; valor: el último del historial por nombre o null. */
   ultimo_por_nombre: Record<string, LogResumen | null>
+}
+
+// ── Grasa corporal (docs/arquitectura/perfil.md, 9.3) ────────
+export const medicionesGrasaApi = {
+  /** null solo ante 404: un backend que aún no tiene el endpoint. */
+  list: async (): Promise<MedicionGrasaApi[] | null> => {
+    try {
+      const { data } = await apiClient.get<MedicionGrasaApi[]>('/mediciones-grasa')
+      return data
+    } catch (e) {
+      if (es404(e)) return null
+      throw e
+    }
+  },
+
+  /** Idempotente por id_cliente; devuelve todas las del usuario. */
+  subir: async (mediciones: MedicionGrasaApi[]): Promise<MedicionGrasaApi[]> => {
+    const { data } = await apiClient.post<MedicionGrasaApi[]>('/mediciones-grasa', { mediciones })
+    return data
+  },
 }

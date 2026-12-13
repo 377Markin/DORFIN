@@ -8,7 +8,8 @@ import type { LoginRequest, RegisterRequest, TrainingLogCreate, EntradaHistorial
 import type { ResultadoGrasa } from '@/lib/bodyfat'
 import { borrarCacheUsuario } from '@/lib/cacheConsultas'
 import { invalidarPrecarga } from '@/lib/precarga'
-import { fechaLocal } from '@/lib/sync/cola'
+import { fechaLocal, nuevoIdCliente } from '@/lib/sync/cola'
+import { claveHistorialGrasa, sincronizarGrasa, unirHistorial } from '@/lib/grasaServidor'
 
 /**
  * Cierra la sesión en el teléfono: credenciales, memoria y la caché guardada del usuario.
@@ -230,7 +231,7 @@ export function useGrasaCorporal() {
   const user = useAuthStore((s) => s.user)
 
   const KEY_MEDIDAS   = `dorfin-grasa-u${user?.id}`
-  const KEY_HISTORIAL = `dorfin-grasa-u${user?.id}-historial`
+  const KEY_HISTORIAL = claveHistorialGrasa(user?.id)
 
   // ── getMedidas ──────────────────────────────────────────────
   // Devuelve las medidas del último formulario guardado.
@@ -299,6 +300,9 @@ export function useGrasaCorporal() {
           abdomen:              (e.abdomen as number | undefined) ?? medidas.abdomen,
           cadera:               (e.cadera  as number | undefined) ?? medidas.cadera,
           medidas,
+          // Servidor (perfil.md, 9.3): se conservan al reescribir el historial en saveHistorial.
+          id_cliente:           typeof e.id_cliente === 'string' ? e.id_cliente : undefined,
+          creada_en:            typeof e.creada_en === 'string' ? e.creada_en : undefined,
         }
       })
     } catch {
@@ -357,6 +361,10 @@ export function useGrasaCorporal() {
 
         // Snapshot completo de todas las medidas ingresadas
         medidas: medidasNum,
+
+        // Para el servidor (perfil.md, 9.3): id aleatorio y el momento exacto de la medición.
+        id_cliente: nuevoIdCliente(),
+        creada_en:  new Date().toISOString(),
       }
 
       hist.push(entrada)
@@ -418,4 +426,39 @@ export function useGrasaCorporal() {
     getEvolucion,
     // No exponer _clearHistorial aquí — agregar cuando haya UI para ello
   }
+}
+
+// ── Grasa corporal sincronizada con el servidor ──────────────
+// docs/arquitectura/perfil.md, 9.3. Lo mismo que useGrasaCorporal, pero:
+//   - al montarse (Cuerpo de DORFIN, Mesociclo) y al volver la red, sincroniza: sube lo que
+//     falte del localStorage y trae lo que haya en el servidor;
+//   - getHistorial devuelve la unión (las de otro dispositivo incluidas), sin duplicados;
+//   - saveHistorial guarda en el teléfono y después sube.
+// Sin conexión no sale ninguna petición y el historial es el local. El localStorage nunca se borra.
+export function useGrasaSincronizada() {
+  const user = useAuthStore((s) => s.user)
+  const qc = useQueryClient()
+  const local = useGrasaCorporal()
+  const clave = ['mediciones-grasa', user?.id]
+
+  const { data } = useQuery({
+    queryKey: clave,
+    queryFn: () => sincronizarGrasa(user!.id),
+    enabled: !!user?.id,
+    staleTime: 0,
+  })
+
+  const getHistorial = (): EntradaHistorial[] => unirHistorial(local.getHistorial(), data ?? [])
+
+  const saveHistorial: typeof local.saveHistorial = (...args) => {
+    local.saveHistorial(...args)
+    if (user?.id) qc.invalidateQueries({ queryKey: clave })
+  }
+
+  const getUltimaMedicion = (): EntradaHistorial | null => {
+    const hist = getHistorial()
+    return hist.length > 0 ? hist[hist.length - 1] : null
+  }
+
+  return { ...local, getHistorial, saveHistorial, getUltimaMedicion }
 }
