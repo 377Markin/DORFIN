@@ -11,6 +11,7 @@ import { useIsRestoring } from '@tanstack/react-query'
 import { mesociclosApi } from '@/lib/api'
 import { useAuthStore } from '@/lib/stores/authStore'
 import { useSinConexion, exigirConexion } from '@/lib/red'
+import { fechaLocal } from '@/lib/sync/cola'
 import { calcularGrasaCorporal, validarMedidas, type MedidasCorporales } from '@/lib/bodyfat'
 import { CampoMedidaUnificado, ModalAyudaMedida, GRUPOS_MEDIDAS, CAMPOS_OBLIGATORIOS } from '@/components/medidas'
 import { confianzaANivel, LABEL_PRECISION, COLOR_PRECISION } from '@/types'
@@ -821,7 +822,7 @@ export default function MesocicloPage() {
   function handleCreate() {
     if (sinConexion) { conRed(() => undefined)(); return }
     createMeso.mutate({
-      fecha_inicio: new Date().toISOString().split('T')[0],
+      fecha_inicio: fechaLocal(), // día del teléfono; toISOString() daría mañana desde las 19:00 (UTC)
       peso_inicial: Number(form.peso_inicial) || 0,
       medidas: {}, meta: form.meta,
       duracion_semanas: form.frecuencia_medidas === 'mensual'
