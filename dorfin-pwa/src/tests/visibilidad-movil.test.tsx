@@ -5,10 +5,11 @@
  * geometría real (dónde cae cada cosa con la isla y el indicador de inicio) la comprueban
  * las capturas «antes/después» hechas con Playwright fuera del repositorio.
  */
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterEach } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { resolve, join } from 'node:path'
-import { render, screen, act, cleanup } from '@testing-library/react'
+import { render, screen, act, cleanup, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { MemoryRouter } from 'react-router-dom'
 import { pathToFileURL } from 'node:url'
@@ -16,6 +17,10 @@ import { COLORES } from '@/lib/colores'
 import { BottomNav } from '@/components/shared/BottomNav'
 import { FondoBarraEstado } from '@/components/shared/FondoBarraEstado'
 import { Avisos, ESTILO_CONTENEDOR_AVISOS } from '@/components/shared/Avisos'
+import { BarraAvisos } from '@/components/shared/BarraAvisos'
+import { useRedStore } from '@/lib/red'
+import { db } from '@/lib/db'
+import { refrescarCola, useColaStore } from '@/lib/sync'
 
 // jsdom no trae matchMedia (react-hot-toast y framer-motion lo consultan para «Reducir movimiento»).
 let reducirMovimiento = false
@@ -153,4 +158,77 @@ describe('3. Avisos (sección 3.2)', () => {
       act(() => toast.remove())
     })
   }
+})
+
+describe('4. Barra de avisos: «Sin conexión» y series pendientes juntas (sección 3.3)', () => {
+  afterEach(async () => {
+    cleanup()
+    useRedStore.setState({ sinRespuesta: false })
+    await db.series_pendientes.clear()
+    await refrescarCola()
+    delete (HTMLElement.prototype as { offsetHeight?: number }).offsetHeight
+  })
+
+  async function encolar(n: number) {
+    for (let i = 0; i < n; i++) {
+      const id = `serie-${i}`
+      await db.series_pendientes.add({
+        id_cliente: id, usuario_id: 7, nombre: 'Press banca', creada_en: Date.now() + i, intentos: 0, estado: 'pendiente',
+        cuerpo: { ejercicio_id: 1, nombre_ejercicio: 'Press banca', series: i + 1, repeticiones: 8, rir: 2, anotaciones: '60', fecha: '2026-12-12', id_cliente: id } as never,
+      })
+    }
+  }
+
+  function abrir() {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <BarraAvisos conSinConexion />
+      </QueryClientProvider>,
+    )
+    return screen.getByTestId('barra-avisos')
+  }
+
+  it('sin nada que avisar no se ve ni ocupa sitio', async () => {
+    const barra = abrir()
+    await act(() => refrescarCola())
+    expect(barra).not.toBeVisible()
+    expect(document.documentElement.style.getPropertyValue('--alto-barra-avisos')).toBe('0px')
+  })
+
+  it('franja y píldora van en la misma barra opaca, bajo la barra de estado y sin solaparse', async () => {
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => 38 })
+    await encolar(3)
+    useRedStore.setState({ sinRespuesta: true })
+    const barra = abrir()
+
+    const pildora = await screen.findByRole('button', { name: /3 series pendientes/ })
+    const franja = screen.getByRole('status')
+    expect(franja).toHaveTextContent(/Sin conexión/)
+    expect(barra).toBeVisible()
+    // Las dos dentro de la barra; ninguna fija por su cuenta (antes la píldora tapaba la franja).
+    expect(barra).toContainElement(franja)
+    expect(barra).toContainElement(pildora)
+    expect(franja.closest('.fixed')).toBe(barra)
+    expect(pildora.closest('.fixed')).toBe(barra)
+    // Justo debajo de la barra de estado, opaca y con borde visible frente a la página.
+    expect(barra).toHaveClass('fixed', 'top-[env(safe-area-inset-top)]', 'bg-dorfin-surface', 'border-dorfin-purple')
+    expect(barra.className).not.toMatch(/bg-[\w-]+\/\d+|backdrop/)
+    // Empuja el contenido: publica su alto para .pt-cabecera.
+    await waitFor(() => expect(document.documentElement.style.getPropertyValue('--alto-barra-avisos')).toBe('38px'))
+  })
+
+  it('el texto de la franja y de la píldora pasa AA sobre la barra', () => {
+    expect(contraste(COLORES.text, COLORES.surface)).toBeGreaterThanOrEqual(4.5)
+    expect(contraste('#FDE047', COLORES.card)).toBeGreaterThanOrEqual(4.5) // yellow-300 sobre la píldora
+  })
+
+  it('al dejar de haber avisos, el contenido vuelve a su sitio', async () => {
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => 38 })
+    useRedStore.setState({ sinRespuesta: true })
+    const barra = abrir()
+    await waitFor(() => expect(document.documentElement.style.getPropertyValue('--alto-barra-avisos')).toBe('38px'))
+    act(() => useRedStore.setState({ sinRespuesta: false }))
+    expect(barra).not.toBeVisible()
+    expect(document.documentElement.style.getPropertyValue('--alto-barra-avisos')).toBe('0px')
+  })
 })

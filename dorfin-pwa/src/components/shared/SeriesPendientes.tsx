@@ -62,11 +62,12 @@ export function IndicadorPendientes() {
     : `${pendientes.length} ${pendientes.length === 1 ? 'serie pendiente' : 'series pendientes'}`
 
   return (
-    <div className="fixed top-3 right-3 z-50 max-w-[calc(100vw-1.5rem)]" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+    // Va dentro de BarraAvisos, a la derecha; el desplegable se abre debajo de la barra.
+    <div className="relative shrink-0" data-testid="indicador-pendientes">
       <button
         onClick={() => setAbierto((v) => !v)}
-        className={`ml-auto flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium border shadow ${
-          rechazadas > 0 ? 'bg-red-500/15 text-red-300 border-red-400/40' : 'bg-dorfin-card text-yellow-300 border-yellow-300/30'
+        className={`flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium border ${
+          rechazadas > 0 ? 'bg-dorfin-card text-red-300 border-red-400/70' : 'bg-dorfin-card text-yellow-300 border-yellow-300/60'
         }`}
       >
         {rechazadas > 0 ? <AlertTriangle size={14} /> : <CloudOff size={14} />}
@@ -74,7 +75,7 @@ export function IndicadorPendientes() {
       </button>
 
       {abierto && (
-        <div className="mt-2 w-80 max-w-full ml-auto card p-3 space-y-2 text-xs bg-dorfin-card border border-dorfin-border rounded-2xl shadow-lg">
+        <div className="absolute right-0 top-full mt-2 w-80 max-w-[calc(100vw-1.5rem)] card p-3 space-y-2 text-xs bg-dorfin-card border border-dorfin-border rounded-2xl shadow-lg">
           <div className="flex items-center justify-between">
             <p className="text-dorfin-text font-medium">Guardadas en el teléfono</p>
             <button aria-label="Cerrar" onClick={() => setAbierto(false)} className="text-dorfin-muted"><X size={14} /></button>
