@@ -426,21 +426,19 @@ export default function EjercicioPage() {
                   <p className="text-dorfin-muted text-xs uppercase tracking-widest mb-3">Plan completo</p>
                   <div className="space-y-2">
                     {warmupSets.map((s, i) => (
-                      <div key={i} className={`flex items-center justify-between p-2 rounded-xl transition-all ${
-                        i === warmupIndex
-                          ? 'bg-orange-400/10 border border-orange-400/30'
-                          : i < warmupIndex
-                          ? 'opacity-40'
-                          : 'opacity-60'
+                      // Sin opacidad (sección 10.2): la serie actual va recuadrada en naranja; las
+                      // hechas, con check y tachadas; las siguientes, con sus colores normales.
+                      <div key={i} className={`flex items-center justify-between p-2 rounded-xl border transition-colors ${
+                        i === warmupIndex ? 'bg-orange-400/10 border-orange-400/30' : 'border-transparent'
                       }`}>
                         <div className="flex items-center gap-2">
                           {i < warmupIndex
-                            ? <Check size={14} className="text-orange-400" />
+                            ? <><Check size={14} className="text-orange-400" aria-hidden="true" /><span className="sr-only">Hecha:</span></>
                             : <div className={`w-3.5 h-3.5 rounded-full border-2 ${i === warmupIndex ? 'border-orange-400' : 'border-dorfin-border'}`} />
                           }
-                          <span className="text-dorfin-muted text-xs">{s.label}</span>
+                          <span className={`text-xs ${i < warmupIndex ? 'text-dorfin-faint line-through' : 'text-dorfin-muted'}`}>{s.label}</span>
                         </div>
-                        <span className="text-dorfin-text text-xs font-medium">
+                        <span className={`text-xs font-medium ${i < warmupIndex ? 'text-dorfin-faint line-through' : 'text-dorfin-text'}`}>
                           {lastPeso > 0 ? `${s.peso} kg` : '—'} × {s.reps} reps
                         </span>
                         <span className="text-dorfin-faint text-[10px]">{Math.round(s.pct * 100)}%</span>

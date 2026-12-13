@@ -302,7 +302,7 @@ export default function RutinasPage() {
                   isFirst
                     ? 'bg-dorfin-green border-transparent'
                     : isRest
-                    ? 'card border-dorfin-border cursor-default opacity-70'
+                    ? 'card border-dorfin-border cursor-default'
                     : 'card border-dorfin-purple/40 hover:border-dorfin-purple'
                 }`}
               >
@@ -323,7 +323,7 @@ export default function RutinasPage() {
                     {isRest && !isRestDone && (
                       <button
                         onClick={(e) => { e.stopPropagation(); conRed(() => registrarDescansoMutation.mutate(routine.id))() }}
-                        className="mt-2 text-xs bg-dorfin-bg/20 hover:bg-dorfin-bg/30 text-dorfin-bg border border-dorfin-bg/20 rounded-lg px-3 py-1 transition-colors"
+                        className="mt-2 text-xs font-medium bg-dorfin-surface hover:bg-dorfin-border text-dorfin-text border border-dorfin-purple rounded-lg px-3 py-2 transition-colors"
                       >
                         ✓ Registrar descanso de hoy
                       </button>

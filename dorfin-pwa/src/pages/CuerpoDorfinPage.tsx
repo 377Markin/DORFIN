@@ -295,7 +295,7 @@ function AvatarInteractivo({
                 boxShadow: `0 4px 16px ${zonaActiva.color}20`,
               }}
             >
-              <span className="opacity-70 font-normal">{zonaActiva.label} </span>
+              <span className="font-normal">{zonaActiva.label} </span>
               {valActivo} cm
             </div>
           </motion.div>
@@ -305,7 +305,7 @@ function AvatarInteractivo({
       {/* Indicador sutil en esquina: "toca para ver medidas" — solo si hay medidas */}
       {Object.keys(form).some(k => ZONAS.some(z => z.key === k && form[k])) && !activeKey && (
         <div className="absolute bottom-3 left-0 right-0 flex justify-center pointer-events-none">
-          <span className="text-[10px] text-dorfin-faint font-mono opacity-50 tracking-wide">
+          <span className="text-[11px] text-dorfin-faint font-mono tracking-wide">
             toca el cuerpo para ver medidas
           </span>
         </div>
