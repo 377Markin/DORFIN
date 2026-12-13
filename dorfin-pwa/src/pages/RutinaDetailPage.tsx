@@ -261,7 +261,7 @@ export default function RutinaDetailPage() {
                   animate={{ y: 0, opacity: 1 }}
                   transition={{ delay: Math.min(i, 5) * 0.03, duration: 0.2 }}
                   className={`card p-4 flex items-center gap-4 transition-colors border-2 ${
-                    hecho ? 'border-dorfin-green/50 bg-dorfin-green/5' : 'border-dorfin-purple/60'
+                    hecho ? 'border-dorfin-green/50 bg-dorfin-green/5' : 'border-dorfin-purple/90'
                   }`}
                 >
                   <button
