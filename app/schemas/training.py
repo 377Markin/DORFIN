@@ -101,8 +101,9 @@ class MedidaSnapshot(BaseModel):
 
 
 class WeeklyVolume(BaseModel):
-    semana: str
-    volumen: float
+    semana: str          # lunes de la semana, «7 dic»
+    volumen: float       # Σ peso × repeticiones
+    en_curso: bool = False  # la semana actual (a medias)
 
 
 class PersonalRecord(BaseModel):
