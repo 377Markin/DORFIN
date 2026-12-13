@@ -232,3 +232,22 @@ describe('4. Barra de avisos: «Sin conexión» y series pendientes juntas (secc
     expect(document.documentElement.style.getPropertyValue('--alto-barra-avisos')).toBe('0px')
   })
 })
+
+describe('5. Hojas inferiores (sección 7)', () => {
+  it('ninguna hoja inferior puede subir hasta la barra de estado (alto máximo ≤ 85vh)', () => {
+    const archivos = [
+      ...readdirSync(join(SRC, 'pages')).map((f) => join('pages', f)),
+      ...readdirSync(join(SRC, 'components/medidas')).map((f) => join('components/medidas', f)),
+    ].filter((f) => f.endsWith('.tsx'))
+    let hojas = 0
+    for (const f of archivos) {
+      for (const [clases] of leer(f).matchAll(/className="fixed bottom-0 left-0 right-0[^"]*rounded-t-3xl[^"]*"/g)) {
+        hojas++
+        const max = clases.match(/max-h-\[(\d+)vh\]/)
+        expect(max, `${f}: ${clases}`).not.toBeNull()
+        expect(Number(max![1]), f).toBeLessThanOrEqual(85)
+      }
+    }
+    expect(hojas).toBeGreaterThanOrEqual(10)
+  })
+})

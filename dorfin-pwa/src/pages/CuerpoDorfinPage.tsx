@@ -1183,7 +1183,7 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso }: Props) {
               className="fixed inset-0 bg-black/70 z-[60]" onClick={() => setShowInfo(false)} />
             <motion.div initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }}
               transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-              className="fixed bottom-0 left-0 right-0 z-[70] bg-dorfin-card rounded-t-3xl p-6 pb-10 max-w-md mx-auto">
+              className="fixed bottom-0 left-0 right-0 z-[70] bg-dorfin-card rounded-t-3xl p-6 pb-10 max-w-md mx-auto max-h-[85vh] overflow-y-auto">
               <div className="flex items-center justify-between mb-4">
                 <h2 className="text-dorfin-text font-display text-2xl">¿CÓMO FUNCIONA?</h2>
                 <button onClick={() => setShowInfo(false)}>

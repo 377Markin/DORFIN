@@ -33,8 +33,7 @@ export default function ModalAyudaMedida({ campoKey, onClose, labelOverride }: P
           <motion.div
             initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }}
             transition={{ type: 'spring', damping: 28, stiffness: 320 }}
-            className="fixed bottom-0 left-0 right-0 z-[90] bg-dorfin-card rounded-t-3xl max-w-lg mx-auto"
-            style={{ maxHeight: '88dvh', overflowY: 'auto' }}
+            className="fixed bottom-0 left-0 right-0 z-[90] bg-dorfin-card rounded-t-3xl max-w-lg mx-auto max-h-[85vh] overflow-y-auto"
           >
             <div className="p-5 pb-10">
               {/* Handle */}
