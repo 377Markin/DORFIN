@@ -50,8 +50,11 @@ export function createQueryClient() {
         gcTime: GC_TIME_MS,
         retry: shouldRetryQuery,
         retryDelay,
-        // Si algo falló, se vuelve a pedir al volver a la app (iOS suspende la PWA en segundo plano).
-        refetchOnWindowFocus: (query) => query.state.status === 'error',
+        // Al volver a la app (iOS suspende la PWA en segundo plano) se vuelve a pedir lo vencido,
+        // y lo que falló (también vence). Antes solo lo que falló: un dato viejo pero correcto
+        // (p. ej. la racha del backend anterior) se quedaba en pantalla. Lo que no ha vencido no
+        // se vuelve a pedir: no hay más peticiones a Render que las necesarias.
+        refetchOnWindowFocus: true,
         staleTime: 1000 * 60 * 2,
       },
     },

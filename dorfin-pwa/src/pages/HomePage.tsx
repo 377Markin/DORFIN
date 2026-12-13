@@ -47,12 +47,7 @@ export default function HomePage() {
             <Skeleton className="h-14 w-14 rounded-full" />
           ) : (
             <div className="flex items-center gap-3">
-              <div className="relative">
-                <Flame size={44} className="text-dorfin-green" />
-                <span className="absolute inset-0 flex items-center justify-center font-display text-lg text-dorfin-bg">
-                  {streak?.racha ?? '—'}
-                </span>
-              </div>
+              <Flame size={44} className="text-dorfin-green" aria-hidden="true" />
               <div>
                 <p className="font-display text-4xl text-dorfin-green">{streak?.racha ?? '—'}</p>
                 <p className="text-dorfin-muted text-xs">días</p>
