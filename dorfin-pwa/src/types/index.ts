@@ -262,6 +262,30 @@ export interface EntradaHistorial {
 
   // Retrocompatibilidad con entradas antiguas que usaban 'porcentaje'
   porcentaje?:     number     // alias de grasa — DEPRECATED, usar grasa
+
+  // Servidor (docs/arquitectura/perfil.md, 9.3). id_cliente: aleatorio en las nuevas, calculado
+  // en las antiguas. creada_en: momento de la medición en el teléfono (ISO con hora y zona).
+  id_cliente?:     string
+  creada_en?:      string
+}
+
+// Una medición tal como la guarda el servidor (/mediciones-grasa).
+export interface MedicionGrasaApi {
+  id?:              number
+  id_cliente:       string
+  fecha:            string | null       // YYYY-MM-DD del teléfono, o null
+  fecha_original:   string | null       // el texto tal cual estaba en el teléfono
+  peso:             number | null
+  grasa:            number
+  margen_error:     number | null
+  confianza:        number | null
+  categoria:        string | null
+  masa_muscular:    number | null
+  masa_grasa:       number | null
+  masa_libre_grasa: number | null
+  medidas:          Record<string, number> | null
+  creada_en:        string | null       // momento de la medición en el teléfono
+  fecha_creacion?:  string | null       // día en que el servidor guardó la fila
 }
 
 // ── Composición corporal — Niveles de precisión ───────────────

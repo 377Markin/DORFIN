@@ -23,7 +23,7 @@ import { useAuthStore } from '@/lib/stores/authStore'
  * red tras actualizarse quedaría vacía.
  */
 export const VERSION_CACHE = 1
-export const HUELLA_API = 'b7f952541b45'
+export const HUELLA_API = 'b3b273bd7a2b'
 
 export const MAX_EDAD_CACHE_MS = 1000 * 60 * 60 * 24 * 30
 
@@ -40,6 +40,7 @@ export const CLAVES_PERSISTIDAS = new Set([
   'streak',
   'stats',
   'mesociclo-activo',
+  'mediciones-grasa',   // historial de grasa del servidor (perfil.md, 9.3)
 ])
 
 /** Espera máxima entre escrituras (una escritura como mucho cada `esperaMs`). */

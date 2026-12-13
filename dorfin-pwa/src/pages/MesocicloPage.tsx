@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Check, Plus, TrendingUp, X, ChevronDown, ChevronUp, Lock, ChevronRight, Shield, Calendar, Dumbbell, AlertTriangle, AlertCircle, Trophy } from 'lucide-react'
 import CuerpoDorfinPage from '@/pages/CuerpoDorfinPage'
-import { useMesocicloActivo, useCreateMesociclo, useAgregarMedidas, useGrasaCorporal } from '@/lib/hooks'
+import { useMesocicloActivo, useCreateMesociclo, useAgregarMedidas, useGrasaSincronizada } from '@/lib/hooks'
 import { Skeleton, PageHeader } from '@/components/shared'
 import { differenceInDays, differenceInWeeks, parseISO, format } from 'date-fns'
 import { es } from 'date-fns/locale'
@@ -613,7 +613,7 @@ export default function MesocicloPage() {
   const agregarMedidas = useAgregarMedidas()
   const qc = useQueryClient()
   const user = useAuthStore((s) => s.user)
-  const { getHistorial, saveHistorial, saveMedidas } = useGrasaCorporal()
+  const { getHistorial, saveHistorial, saveMedidas } = useGrasaSincronizada()
 
   // Mesociclo states
   const [showCreate, setShowCreate]             = useState(false)

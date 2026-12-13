@@ -13,7 +13,7 @@ import {
 import { useAuthStore } from '@/lib/stores/authStore'
 import { calcularGrasaCorporal, type MedidasCorporales, type ResultadoGrasa } from '@/lib/bodyfat'
 import type { EntradaHistorial, User } from '@/types'
-import { useGrasaCorporal } from '@/lib/hooks'
+import { useGrasaSincronizada } from '@/lib/hooks'
 import {
   CampoMedidaUnificado,
   ModalAyudaMedida,
@@ -480,7 +480,7 @@ interface Props {
 
 export default function CuerpoDorfinPage({ onClose, medidasMeso }: Props) {
   const user = useAuthStore((s) => s.user)
-  const { getMedidas, saveMedidas, getHistorial, saveHistorial } = useGrasaCorporal()
+  const { getMedidas, saveMedidas, getHistorial, saveHistorial } = useGrasaSincronizada()
   const historialRaw: EntradaHistorial[] = getHistorial()
 
   const [tab, setTab]         = useState<'cuerpo' | 'medidas' | 'historial' | 'metodos'>('cuerpo')
