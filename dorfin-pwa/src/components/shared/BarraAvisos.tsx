@@ -1,7 +1,7 @@
 /**
  * Barra de avisos de la app (docs/arquitectura/visibilidad-movil.md, 3.3): «Sin conexión ·
  * datos de hace X» a la izquierda y la píldora de series pendientes a la derecha, en una sola
- * fila justo debajo de la barra de estado. Opaca, sin solaparse entre sí.
+ * fila justo debajo de la barra de estado y su holgura. Opaca, sin solaparse entre sí.
  *
  * Publica su alto en la variable CSS --alto-barra-avisos (0 si no se ve) para que las
  * cabeceras (.pt-cabecera) bajen en vez de quedar tapadas.
@@ -44,7 +44,7 @@ export function BarraAvisos({ conSinConexion }: { conSinConexion: boolean }) {
       ref={ref}
       data-testid="barra-avisos"
       hidden={!visible}
-      className="fixed inset-x-0 top-[env(safe-area-inset-top)] z-[55] mx-auto max-w-md bg-dorfin-surface border-b border-dorfin-purple shadow-card"
+      className="fixed inset-x-0 top-[var(--alto-zona-superior)] z-[55] mx-auto max-w-md bg-dorfin-surface border-b border-dorfin-purple shadow-card"
     >
       <div className="flex items-center gap-2 px-3 py-1.5 min-h-[2.25rem]">
         <div className="flex-1 min-w-0">{conSinConexion && <IndicadorSinConexion />}</div>

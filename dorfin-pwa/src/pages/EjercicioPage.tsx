@@ -1,13 +1,14 @@
 import { useState, useEffect, useRef } from 'react'
 import { useParams, useLocation, useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { ChevronLeft, Check, Clock, ChevronUp, ChevronDown, Zap, SkipForward } from 'lucide-react'
+import { ChevronLeft, Check, ChevronUp, ChevronDown, Zap, SkipForward } from 'lucide-react'
 import { useUltimoLog, useExercise } from '@/lib/hooks'
 import { useQuery, useIsRestoring } from '@tanstack/react-query'
 import { trainingLogsApi } from '@/lib/api'
 import { useWorkoutStore } from '@/lib/stores/workoutStore'
 import { Skeleton } from '@/components/shared'
 import { EstadoSeries, AVISO_MS } from '@/components/shared/SeriesPendientes'
+import { TemporizadorDescanso } from '@/components/shared/TemporizadorDescanso'
 import { registrarSerie, estadoDeSerie, useColaStore, refrescarCola } from '@/lib/sync'
 import { estadoConsulta, resolverUltimaVez } from '@/lib/ultimaVez'
 import toast from 'react-hot-toast'
@@ -97,22 +98,6 @@ function NumericStepper({ label, value, onChange, step = 1, min = 0, vacio = fal
         </motion.button>
       </div>
     </div>
-  )
-}
-
-function RestTimer({ seconds, onStop, label = 'Descanso' }: { seconds: number; onStop: () => void; label?: string }) {
-  const mins = Math.floor(seconds / 60)
-  const secs = seconds % 60
-  return (
-    <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 20 }}
-      className="fixed left-4 right-4 mx-auto bg-dorfin-card border border-dorfin-green/30 rounded-2xl p-4 flex items-center gap-4 shadow-glow-sm z-40" style={{ maxWidth: 'calc(100vw - 2rem)', bottom: 'calc(5rem + env(safe-area-inset-bottom))' }}>
-      <Clock size={20} className="text-dorfin-green shrink-0" />
-      <div className="flex-1">
-        <p className="text-dorfin-muted text-xs">{label}</p>
-        <p className="font-display text-2xl text-dorfin-green">{mins}:{secs.toString().padStart(2, '0')}</p>
-      </div>
-      <button onClick={onStop} className="btn-ghost text-sm py-2 px-4">Saltar</button>
-    </motion.div>
   )
 }
 
@@ -426,21 +411,19 @@ export default function EjercicioPage() {
                   <p className="text-dorfin-muted text-xs uppercase tracking-widest mb-3">Plan completo</p>
                   <div className="space-y-2">
                     {warmupSets.map((s, i) => (
-                      <div key={i} className={`flex items-center justify-between p-2 rounded-xl transition-all ${
-                        i === warmupIndex
-                          ? 'bg-orange-400/10 border border-orange-400/30'
-                          : i < warmupIndex
-                          ? 'opacity-40'
-                          : 'opacity-60'
+                      // Sin opacidad (sección 10.2): la serie actual va recuadrada en naranja; las
+                      // hechas, con check y tachadas; las siguientes, con sus colores normales.
+                      <div key={i} className={`flex items-center justify-between p-2 rounded-xl border transition-colors ${
+                        i === warmupIndex ? 'bg-orange-400/10 border-orange-400/30' : 'border-transparent'
                       }`}>
                         <div className="flex items-center gap-2">
                           {i < warmupIndex
-                            ? <Check size={14} className="text-orange-400" />
+                            ? <><Check size={14} className="text-orange-400" aria-hidden="true" /><span className="sr-only">Hecha:</span></>
                             : <div className={`w-3.5 h-3.5 rounded-full border-2 ${i === warmupIndex ? 'border-orange-400' : 'border-dorfin-border'}`} />
                           }
-                          <span className="text-dorfin-muted text-xs">{s.label}</span>
+                          <span className={`text-xs ${i < warmupIndex ? 'text-dorfin-faint line-through' : 'text-dorfin-muted'}`}>{s.label}</span>
                         </div>
-                        <span className="text-dorfin-text text-xs font-medium">
+                        <span className={`text-xs font-medium ${i < warmupIndex ? 'text-dorfin-faint line-through' : 'text-dorfin-text'}`}>
                           {lastPeso > 0 ? `${s.peso} kg` : '—'} × {s.reps} reps
                         </span>
                         <span className="text-dorfin-faint text-[10px]">{Math.round(s.pct * 100)}%</span>
@@ -519,7 +502,7 @@ export default function EjercicioPage() {
       {/* Timer — diferente label según fase */}
       <AnimatePresence>
         {restTimerActive && (
-          <RestTimer
+          <TemporizadorDescanso
             seconds={restSecondsLeft}
             label={phase === 'warmup' ? 'Descanso aproximación' : 'Descanso'}
             onStop={() => {
