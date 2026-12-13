@@ -73,7 +73,8 @@ let otraVez = false
  *
  * Una sola a la vez (incidencia #33): el evento online, visibilitychange, el intervalo, el
  * montaje y cada serie registrada la disparan, y pueden coincidir. Quien llega mientras hay una
- * en curso se une a ella y pide otra pasada al terminar (por si trajo una serie nueva). Los
+ * en curso se une a ella y pide otra pasada al terminar (por si trajo una serie nueva), salvo si
+ * la sesión ha caducado (como sincronizarSeries y sincronizarCompletados). Los
  * oyentes reciben un aviso por pasada, solo con lo que envió esa pasada: nunca dos avisos de la
  * misma serie. Todas las llamadas reciben el resultado de la última pasada.
  */
@@ -84,7 +85,7 @@ export function sincronizarAhora(): Promise<ResultadoEnvio | null> {
     do {
       otraVez = false
       r = await unaPasada()
-    } while (otraVez)
+    } while (otraVez && r?.detenida !== 'sesion') // con la credencial rechazada no se insiste
     return r
   })().finally(() => { enCurso = null })
   return enCurso
