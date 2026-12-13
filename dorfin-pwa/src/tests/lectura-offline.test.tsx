@@ -697,8 +697,10 @@ describe('D. Varias aperturas seguidas sin red', () => {
       expect(await screen.findByText('102.5KG / 5 REPS / RIR 2')).toBeInTheDocument()
 
       // Completa una serie (va a la cola) y deja pasar varios intervalos de escritura de la caché.
-      fireEvent.click(await screen.findByText('Saltar aproximación'))
+      // Desde la 2.ª apertura se retoma el mismo ejercicio, ya en series efectivas
+      // (docs/arquitectura/ejercicio-en-curso.md): no hay aproximación que saltar.
       await waitFor(() => expect(useWorkoutStore.getState().enCurso).not.toBeNull())
+      if (apertura === 1) fireEvent.click(await screen.findByText('Saltar aproximación'))
       fireEvent.click(await screen.findByText('Completar serie'))
       await waitFor(async () => expect(await db.series_pendientes.count()).toBe(apertura))
       await enReposo(qc) // lo que esta sesión sin red vaya a guardar, ya guardado

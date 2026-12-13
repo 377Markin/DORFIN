@@ -7,7 +7,7 @@ import { useAuthStore } from '@/lib/stores/authStore'
 import { navegadorSinRed } from '@/lib/red'
 import {
   descartarSerie, encolarSerie, fechaLocal, listarCola, nuevoIdCliente, reactivarSerie, sincronizarSeries, cuerpoSerie,
-  type DatosSerie, type ResultadoSync, type SeriePendiente,
+  type CuerpoSerie, type DatosSerie, type ResultadoSync, type SeriePendiente,
 } from './cola'
 import {
   encolarCompletado, listarCompletados, momentoLocal, quitarDeLaCola, sincronizarCompletados, type CompletadoPendiente,
@@ -122,17 +122,18 @@ async function unaPasada(): Promise<ResultadoEnvio | null> {
 /**
  * Registra una serie: primero en el teléfono, luego (en segundo plano) en el servidor.
  * Si IndexedDB falla, se intenta enviar directamente; solo lanza si ambas cosas fallan.
+ * Con `cuerpoDado` se usa ese cuerpo (mismo id_cliente) en la cola o en el envío directo.
  */
-export async function registrarSerie(nombre: string, datos: DatosSerie): Promise<{ id_cliente: string; enCola: boolean }> {
+export async function registrarSerie(nombre: string, datos: DatosSerie, cuerpoDado?: CuerpoSerie): Promise<{ id_cliente: string; enCola: boolean }> {
   const uid = usuarioActual()
   if (uid === undefined) throw new Error('Sin sesión')
   try {
-    const serie = await encolarSerie(uid, nombre, datos)
+    const serie = await encolarSerie(uid, nombre, datos, cuerpoDado)
     await refrescarCola()
     void sincronizarAhora()
     return { id_cliente: serie.id_cliente, enCola: true }
   } catch (errLocal) {
-    const cuerpo = cuerpoSerie(datos, new Date(), nuevoIdCliente())
+    const cuerpo = cuerpoDado ?? cuerpoSerie(datos, new Date(), nuevoIdCliente())
     await apiClient.post('/training-logs/', cuerpo) // si también falla, lanza: no se marca como hecha
     marcarSincronizadas([cuerpo.id_cliente])
     oyentes.forEach((f) => f({ enviadas: [], completados: [] }))

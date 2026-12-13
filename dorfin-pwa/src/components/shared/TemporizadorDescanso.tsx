@@ -4,12 +4,38 @@
  * Publica su alto en la variable CSS --alto-temporizador (0 al cerrarse) para que los avisos,
  * que salen abajo (Avisos.tsx), se coloquen encima de él en vez de taparlo
  * (docs/arquitectura/visibilidad-movil.md, sección 10.3).
+ *
+ * Los segundos se calculan desde la hora de fin del descanso (useSegundosRestantes,
+ * docs/arquitectura/ejercicio-en-curso.md 5.1): si iOS suspende la app, al volver se ve lo que
+ * queda de verdad.
  */
-import { useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useReducer, useRef } from 'react'
+import { segundosRestantes, type Descanso } from '@/lib/ejercicioEnCurso'
 import { motion } from 'framer-motion'
 import { Clock } from 'lucide-react'
 
 export const VARIABLE_ALTO_TEMPORIZADOR = '--alto-temporizador'
+
+/**
+ * Segundos que quedan del descanso. Se repinta cada 250 ms y al volver a la app; cada vez se
+ * recalcula desde la hora de fin, así que un temporizador parado por iOS no atrasa nada.
+ */
+export function useSegundosRestantes(d: Descanso | null): number {
+  const [, repintar] = useReducer((x: number) => x + 1, 0)
+  const fin = d?.fin_en
+  useEffect(() => {
+    if (fin === undefined) return
+    const t = setInterval(repintar, 250)
+    document.addEventListener('visibilitychange', repintar)
+    window.addEventListener('pageshow', repintar)
+    return () => {
+      clearInterval(t)
+      document.removeEventListener('visibilitychange', repintar)
+      window.removeEventListener('pageshow', repintar)
+    }
+  }, [fin])
+  return segundosRestantes(d)
+}
 
 export function TemporizadorDescanso({ seconds, onStop, label = 'Descanso' }: { seconds: number; onStop: () => void; label?: string }) {
   const mins = Math.floor(seconds / 60)
