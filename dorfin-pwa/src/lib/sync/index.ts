@@ -90,6 +90,11 @@ export function sincronizarAhora(): Promise<ResultadoEnvio | null> {
   return enCurso
 }
 
+/** Añade ids a `sincronizadas` sin repetir ninguno. */
+function marcarSincronizadas(ids: string[]) {
+  useColaStore.setState((s) => ({ sincronizadas: [...new Set([...s.sincronizadas, ...ids])] }))
+}
+
 async function unaPasada(): Promise<ResultadoEnvio | null> {
   const uid = usuarioActual()
   // Sin sesión, o el teléfono sabe que no hay red: no se intenta (se hará con el evento online).
@@ -100,10 +105,8 @@ async function unaPasada(): Promise<ResultadoEnvio | null> {
     // Los días completados, después de las series (y no con la sesión caducada).
     const dias = series.detenida === 'sesion' ? { enviados: [], detenida: 'sesion' as const } : await sincronizarCompletados(uid)
     const r: ResultadoEnvio = { ...series, detenida: series.detenida ?? dias.detenida, completados: dias.enviados }
-    useColaStore.setState((s) => ({
-      requiereSesion: r.detenida === 'sesion',
-      sincronizadas: [...s.sincronizadas, ...r.enviadas.map((e) => e.id_cliente)],
-    }))
+    useColaStore.setState({ requiereSesion: r.detenida === 'sesion' })
+    marcarSincronizadas(r.enviadas.map((e) => e.id_cliente))
     await refrescarCola()
     if (r.enviadas.length || r.completados.length) oyentes.forEach((f) => f(r))
     return r
@@ -130,7 +133,7 @@ export async function registrarSerie(nombre: string, datos: DatosSerie): Promise
   } catch (errLocal) {
     const cuerpo = cuerpoSerie(datos, new Date(), nuevoIdCliente())
     await apiClient.post('/training-logs/', cuerpo) // si también falla, lanza: no se marca como hecha
-    useColaStore.setState((s) => ({ sincronizadas: [...s.sincronizadas, cuerpo.id_cliente] }))
+    marcarSincronizadas([cuerpo.id_cliente])
     oyentes.forEach((f) => f({ enviadas: [], completados: [] }))
     console.warn('DORFIN: la cola local falló; la serie se envió directamente', errLocal)
     return { id_cliente: cuerpo.id_cliente, enCola: false }
