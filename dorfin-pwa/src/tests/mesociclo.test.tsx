@@ -1,0 +1,182 @@
+/**
+ * Mesociclo (docs/arquitectura/mesociclo.md, #19).
+ *
+ * 1. La fecha de inicio es la del teléfono, no la de UTC: a las 20:00 del sábado en Colombia,
+ *    toISOString() ya da domingo.
+ * 2. Si crear, extender o guardar la meta falla, se avisa con el mensaje del servidor; un peso vacío
+ *    se avisa sin hacer la petición.
+ * 3. La semana N se desbloquea el día 7·(N−1), como «Sem N» (antes, cada 5 días).
+ * Datos ficticios; la API se simula con el adaptador de axios.
+ */
+// Antes de crear cualquier Date: el teléfono está en Colombia (UTC − 5, sin horario de verano).
+process.env.TZ = 'America/Bogota'
+
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
+import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios'
+import toast from 'react-hot-toast'
+import type { Mesociclo } from '@/types'
+
+const estado = vi.hoisted(() => ({ meso: null as unknown }))
+
+vi.mock('@/lib/hooks', async (original) => {
+  const real = await original<typeof import('@/lib/hooks')>()
+  return {
+    ...real,
+    useMesocicloActivo: () => ({ data: estado.meso, isLoading: false }),
+    useGrasaSincronizada: () => ({ getHistorial: () => [], saveHistorial: () => undefined, saveMedidas: () => undefined }),
+    useStats: () => ({ data: undefined, isLoading: false }),
+    useLogout: () => ({ mutate: () => undefined, isPending: false }),
+  }
+})
+
+import { apiClient } from '@/lib/api/client'
+import { useAuthStore } from '@/lib/stores/authStore'
+import MesocicloPage from '@/pages/MesocicloPage'
+import PerfilPage from '@/pages/PerfilPage'
+
+type Respuesta = { status: number; data: unknown }
+let enviadas: InternalAxiosRequestConfig[] = []
+
+/** Responde a cada petición con `responder` (por defecto 200 con el cuerpo enviado). */
+function simularApi(responder: (c: InternalAxiosRequestConfig) => Respuesta = (c) => ({ status: 200, data: c.data ? JSON.parse(c.data) : {} })) {
+  enviadas = []
+  apiClient.defaults.adapter = (config) => {
+    enviadas.push(config)
+    const { status, data } = responder(config)
+    const resp = { data, status, statusText: '', headers: {}, config } as AxiosResponse
+    if (status >= 400) {
+      return Promise.reject(new AxiosError(`Error ${status}`, 'ERR_BAD_REQUEST', config, null, resp))
+    }
+    return Promise.resolve(resp)
+  }
+}
+
+const error422 = (msg: string): Respuesta => ({ status: 422, data: { detail: [{ type: 'valor_invalido', loc: ['body'], msg }] } })
+
+const MESO: Mesociclo = {
+  id: 5, usuario_id: 7, fecha_inicio: '2026-12-01', peso_inicial: 80, medidas: {},
+  meta: 'Hipertrofia', duracion_semanas: 12, frecuencia_medidas: 'semanal', historial_medidas: [],
+}
+
+function pintar(ui: React.ReactElement) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+  return render(<QueryClientProvider client={qc}><MemoryRouter>{ui}</MemoryRouter></QueryClientProvider>)
+}
+
+/** Fija «ahora» (solo Date: framer-motion y las promesas siguen con el reloj real). */
+function ahora(iso: string) {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(iso))
+}
+
+beforeAll(() => {
+  window.matchMedia = ((q: string) => ({
+    matches: false, media: q, onchange: null,
+    addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia
+})
+
+beforeEach(() => {
+  estado.meso = null
+  useAuthStore.setState({
+    user: { id: 7, nombre: 'Atleta', email: 'atleta@example.com', meta: 'Hipertrofia' } as never,
+    isAuthenticated: true,
+  })
+  simularApi()
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  toast.remove()
+})
+
+async function crearMesociclo(peso: string) {
+  fireEvent.click(screen.getByRole('button', { name: /crear mesociclo/i }))
+  const campo = await screen.findByPlaceholderText('75')
+  if (peso) fireEvent.change(campo, { target: { value: peso } })
+  const botones = screen.getAllByRole('button', { name: /crear mesociclo/i })
+  fireEvent.click(botones[botones.length - 1])
+}
+
+const posts = (url: RegExp) => enviadas.filter((c) => c.method === 'post' && url.test(c.url ?? ''))
+
+describe('1. Fecha de inicio', () => {
+  it('creado el sábado a las 20:00 en Colombia, empieza el sábado (no el domingo de UTC)', async () => {
+    // Precondición: el entorno de la prueba está de verdad en Colombia.
+    expect(new Date('2026-12-13T01:00:00Z').getDate()).toBe(12)
+    ahora('2026-12-13T01:00:00Z')
+    pintar(<MesocicloPage />)
+    await crearMesociclo('75.5')
+    await waitFor(() => expect(posts(/\/mesociclos\/$/)).toHaveLength(1))
+    const cuerpo = JSON.parse(posts(/\/mesociclos\/$/)[0].data)
+    expect(cuerpo.fecha_inicio).toBe('2026-12-12')
+    expect(cuerpo).toMatchObject({ peso_inicial: 75.5, meta: 'Hipertrofia', duracion_semanas: 12, frecuencia_medidas: 'semanal' })
+  })
+})
+
+describe('2. Avisos de error', () => {
+  it('si el servidor rechaza el mesociclo, se muestra su mensaje', async () => {
+    const aviso = vi.spyOn(toast, 'error')
+    simularApi(() => error422('El peso inicial debe ser mayor que 0 y como mucho 400 kg.'))
+    pintar(<MesocicloPage />)
+    await crearMesociclo('500')
+    await waitFor(() => expect(aviso).toHaveBeenCalledWith('El peso inicial debe ser mayor que 0 y como mucho 400 kg.'))
+  })
+
+  it('con el peso vacío, avisa y no envía nada', async () => {
+    const aviso = vi.spyOn(toast, 'error')
+    pintar(<MesocicloPage />)
+    await crearMesociclo('')
+    await waitFor(() => expect(aviso).toHaveBeenCalledWith(expect.stringMatching(/peso inicial/i)))
+    expect(posts(/\/mesociclos\/$/)).toHaveLength(0)
+  })
+
+  it('si extender el mesociclo falla, se muestra el mensaje del servidor', async () => {
+    const aviso = vi.spyOn(toast, 'error')
+    estado.meso = {
+      ...MESO, duracion_semanas: 8,
+      historial_medidas: Array.from({ length: 8 }, (_, i) => ({ fecha: '2026-12-01', semana: i + 1, mes: 1, medidas: {} })),
+    }
+    simularApi(() => error422('Solo se puede extender 4, 8, 12 o 16 semanas.'))
+    pintar(<MesocicloPage />)
+    fireEvent.click(screen.getByRole('button', { name: /qué sigue/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /continuar entrenando/i }))
+    await waitFor(() => expect(aviso).toHaveBeenCalledWith('Solo se puede extender 4, 8, 12 o 16 semanas.'))
+  })
+
+  it('si «Guardar meta» de Perfil falla en el mesociclo, se muestra el mensaje del servidor', async () => {
+    const aviso = vi.spyOn(toast, 'error')
+    estado.meso = MESO
+    simularApi((c) => (c.url?.startsWith('/mesociclos/')
+      ? error422('La meta debe ser una de: Hipertrofia, Definición.')
+      : { status: 200, data: {} }))
+    const { container } = pintar(<PerfilPage />)
+    fireEvent.click(container.querySelector('svg.lucide-settings')!.closest('button')!)
+    fireEvent.click(await screen.findByRole('button', { name: 'Fuerza' }))
+    fireEvent.click(screen.getByRole('button', { name: /guardar meta/i }))
+    await waitFor(() => expect(aviso).toHaveBeenCalledWith('La meta debe ser una de: Hipertrofia, Definición.'))
+  })
+})
+
+describe('3. Desbloqueo de semanas cada 7 días', () => {
+  it('día 10 («Sem 2»): la semana 3 sigue bloqueada y faltan 4 días', () => {
+    ahora('2026-12-11T17:00:00Z') // vie 11-12 a las 12:00 en Colombia; inicio mar 01-12
+    estado.meso = MESO
+    pintar(<MesocicloPage />)
+    expect(screen.getByText(/Sem 2/)).toBeInTheDocument()
+    // Semanas 3 y 4: se abren los días 14 y 21.
+    expect(screen.getAllByText(/^En \d+d$/).map((e) => e.textContent)).toEqual(['En 4d', 'En 11d'])
+  })
+
+  it('día 7 (mar 08-12): la semana 2 está abierta; la 3 y la 4, en 7 y 14 días', () => {
+    ahora('2026-12-08T17:00:00Z')
+    estado.meso = MESO
+    pintar(<MesocicloPage />)
+    expect(screen.getByText(/Sem 2/)).toBeInTheDocument()
+    expect(screen.getAllByText(/^En \d+d$/).map((e) => e.textContent)).toEqual(['En 7d', 'En 14d'])
+  })
+})
