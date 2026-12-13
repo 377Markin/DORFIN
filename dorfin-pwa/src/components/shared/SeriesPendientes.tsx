@@ -35,9 +35,13 @@ export function SincronizadorSeries() {
     qc.invalidateQueries({ queryKey: ['historial-semanal'] })
     qc.invalidateQueries({ queryKey: ['routines'] })
     qc.invalidateQueries({ queryKey: ['routine'] })
+    // La vuelta del ciclo (docs/arquitectura/ciclo-entrenamiento.md, 7.1).
+    qc.invalidateQueries({ queryKey: ['ciclo'] })
     invalidarPrecarga(qc)
     const tardias = r.enviadas.filter((s) => Date.now() - s.creada_en > AVISO_MS).length
     if (tardias > 0) toast.success(tardias === 1 ? '✓ 1 serie sincronizada' : `✓ ${tardias} series sincronizadas`)
+    const dias = r.completados.filter((c) => Date.now() - c.creada_en > AVISO_MS).length
+    if (dias > 0) toast.success(dias === 1 ? '✓ 1 día completado sincronizado' : `✓ ${dias} días completados sincronizados`)
   }), [qc])
 
   // Se reinicia al cambiar de usuario: solo se envían las series de quien tiene la sesión.
@@ -47,19 +51,26 @@ export function SincronizadorSeries() {
 }
 
 export function IndicadorPendientes() {
-  const { pendientes, requiereSesion, sincronizando } = useColaStore()
+  const { pendientes, completados, requiereSesion, sincronizando } = useColaStore()
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
   const [abierto, setAbierto] = useState(false)
 
   useEffect(() => { void refrescarCola() }, [isAuthenticated])
 
-  if (pendientes.length === 0) return null
-  const rechazadas = pendientes.filter((p) => p.estado === 'rechazada').length
+  if (pendientes.length === 0 && completados.length === 0) return null
+  const diasRechazados = completados.filter((c) => c.estado === 'rechazada').length
+  const rechazadas = pendientes.filter((p) => p.estado === 'rechazada').length + diasRechazados
   const sinSesion = !isAuthenticated || requiereSesion
 
+  const partes = [
+    pendientes.length > 0 && `${pendientes.length} ${pendientes.length === 1 ? 'serie' : 'series'}`,
+    completados.length > 0 && `${completados.length} ${completados.length === 1 ? 'día' : 'días'}`,
+  ].filter(Boolean)
   const resumen = rechazadas > 0
-    ? `${rechazadas} ${rechazadas === 1 ? 'serie no se pudo guardar' : 'series no se pudieron guardar'}`
-    : `${pendientes.length} ${pendientes.length === 1 ? 'serie pendiente' : 'series pendientes'}`
+    ? diasRechazados === 0
+      ? `${rechazadas} ${rechazadas === 1 ? 'serie no se pudo guardar' : 'series no se pudieron guardar'}`
+      : `${rechazadas} ${rechazadas === 1 ? 'no se pudo guardar' : 'no se pudieron guardar'}`
+    : `${partes.join(' + ')} ${pendientes.length + completados.length === 1 ? 'pendiente' : 'pendientes'}`
 
   return (
     // Va dentro de BarraAvisos, a la derecha; el desplegable se abre debajo de la barra.
@@ -104,6 +115,25 @@ export function IndicadorPendientes() {
                       }}
                     >Descartar</button>
                   </div>
+                )}
+              </li>
+            ))}
+            {completados.map((c) => (
+              <li key={c.id_cliente} className="flex items-center justify-between gap-2 rounded-xl bg-dorfin-surface px-2 py-1.5">
+                <div className="min-w-0">
+                  <p className="text-dorfin-text truncate">{c.tipo === 'descanso' ? 'Descanso' : 'Día completado'}: {c.nombre}</p>
+                  <p className="text-dorfin-muted">{c.fecha} {new Date(c.creada_en).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
+                  <p className={c.estado === 'rechazada' ? 'text-red-300' : 'text-dorfin-muted'}>
+                    {c.estado === 'rechazada' ? `Error: ${c.ultimo_error ?? 'rechazado'}` : sincronizando ? 'enviando…' : 'esperando conexión'}
+                  </p>
+                </div>
+                {c.estado === 'rechazada' && (
+                  <button
+                    className="text-red-300 shrink-0"
+                    onClick={() => {
+                      if (window.confirm(`¿Descartar «${c.nombre}» del ${c.fecha}? No se podrá recuperar.`)) void descartar(c.id_cliente)
+                    }}
+                  >Descartar</button>
                 )}
               </li>
             ))}

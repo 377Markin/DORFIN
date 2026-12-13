@@ -33,6 +33,8 @@ vi.mock('@/lib/api', async (original) => {
       getById: vi.fn(async (id: number) => rutinas.find((r) => r.id === id)),
     },
     rutinaEjerciciosApi: { ...real.rutinaEjerciciosApi, list: vi.fn(async () => []) },
+    // GET /ciclo sin vuelta (si saliera a la red, la app pasaría a «sin conexión»).
+    cicloApi: { ...real.cicloApi, get: vi.fn(async () => null) },
   }
 })
 

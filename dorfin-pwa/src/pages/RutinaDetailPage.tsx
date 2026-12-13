@@ -1,17 +1,20 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { ChevronLeft, Dumbbell, Plus, X, Check, Trash2 } from 'lucide-react'
+import { ChevronLeft, Dumbbell, Plus, X, Check, Trash2, Clock } from 'lucide-react'
+import toast from 'react-hot-toast'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useIsRestoring } from '@tanstack/react-query'
-import { routinesApi, rutinaEjerciciosApi } from '@/lib/api'
+import { routinesApi, rutinaEjerciciosApi, cicloApi } from '@/lib/api'
 import { Skeleton, EmptyState } from '@/components/shared'
 import type { RutinaEjercicio } from '@/lib/api'
 import { useAuthStore } from '@/lib/stores/authStore'
-import { useSinConexion, exigirConexion } from '@/lib/red'
+import { useSinConexion, exigirConexion, navegadorSinRed, MENSAJE_SIN_CONEXION } from '@/lib/red'
+import { useVistaCiclo } from '@/lib/hooks'
+import { fechaLocal, quitarCompletado, registrarCompletado } from '@/lib/sync'
 import { invalidarPrecarga } from '@/lib/precarga'
 import { confirmarBorrarEjercicio } from '@/lib/borrado'
-import { etiquetaDia } from '@/lib/ciclo'
+import { claveMarcas, etiquetaDia, leerMarcas } from '@/lib/ciclo'
 
 export default function RutinaDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -32,13 +35,17 @@ export default function RutinaDetailPage() {
   const [sugerencias, setSugerencias] = useState<string[]>([])
   const [showSugerencias, setShowSugerencias] = useState(false)
 
-  const storageKey = `dorfin-completados-u${user?.id}-r${id}-${new Date().toDateString()}`
-  const [completados, setCompletados] = useState<number[]>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(storageKey) || '[]')
-      return Array.isArray(saved) ? saved : []
-    } catch { return [] }
-  })
+  // Marcas por ejercicio, por vuelta (docs/arquitectura/ciclo-entrenamiento.md, 7.2): un día a medias
+  // sigue a medias al día siguiente; la vuelta nueva empieza limpia. Manda la vuelta: si la rutina
+  // está hecha en ella (servidor o cola), todos sus ejercicios salen hechos.
+  const { vista } = useVistaCiclo()
+  const enVuelta = vista.rutinas.find((r) => String(r.rutina_id) === id)
+  const rutinaHecha = enVuelta?.estado === 'hecha'
+  const storageKey = claveMarcas(user?.id ?? 0, id ?? '', vista.numero)
+  const [completados, setCompletados] = useState<number[]>(() => leerMarcas(user?.id ?? 0, id ?? '', vista.numero))
+  useEffect(() => {
+    setCompletados(leerMarcas(user?.id ?? 0, id ?? '', vista.numero))
+  }, [storageKey])
 
   useEffect(() => {
     const ejId = location.state?.ejercicioCompletado
@@ -180,6 +187,7 @@ export default function RutinaDetailPage() {
   }
 
   function marcarCompletado(ejId: number) {
+    if (rutinaHecha) return // hecho en la vuelta: se desmarca el día entero, con confirmación
     setCompletados(prev => {
       const next = prev.includes(ejId) ? prev.filter(i => i !== ejId) : [...prev, ejId]
       localStorage.setItem(storageKey, JSON.stringify(next))
@@ -187,15 +195,66 @@ export default function RutinaDetailPage() {
     })
   }
 
-  const todosCompletos = ejercicios?.length
+  const marcasCompletas = ejercicios?.length
     ? ejercicios.every(ej => completados.includes(ej.id))
     : false
+  const todosCompletos = rutinaHecha || marcasCompletas
+  const hechos = rutinaHecha ? (ejercicios?.length ?? 0) : completados.length
 
+  // Completar el día: a la cola del teléfono (también sin red o con Render dormido, #18).
   useEffect(() => {
-    if (todosCompletos && id) {
-      routinesApi.completar(Number(id)).then(() => invalidarPrecarga(qc), () => undefined)
+    if (marcasCompletas && !rutinaHecha && routine) {
+      registrarCompletado(routine).catch(() => toast.error('No se pudo guardar el día completado'))
     }
-  }, [todosCompletos])
+  }, [marcasCompletas])
+
+  const limpiarMarcas = () => {
+    localStorage.removeItem(storageKey)
+    setCompletados([])
+  }
+
+  // Desmarcar el día, solo en la vuelta que se ve y con confirmación (decisión 5). Lo que aún está
+  // en la cola se quita también sin red; lo ya subido exige conexión (decisión B).
+  async function desmarcarDia() {
+    if (!enVuelta || !rutinaHecha || !enVuelta.id_cliente) return
+    if (!window.confirm(`¿Desmarcar «${enVuelta.nombre}»? Volverá a estar pendiente en esta vuelta.`)) return
+    if (enVuelta.pendienteDeSubir) {
+      await quitarCompletado(enVuelta.id_cliente)
+      limpiarMarcas()
+      return
+    }
+    if (sinConexion || navegadorSinRed()) {
+      toast(MENSAJE_SIN_CONEXION, { icon: '📵', id: 'sin-conexion' })
+      return
+    }
+    try {
+      await cicloApi.desmarcar(enVuelta.id_cliente)
+      limpiarMarcas()
+    } catch {
+      toast.error('No se pudo desmarcar el día')
+    } finally {
+      qc.invalidateQueries({ queryKey: ['ciclo'] })
+      qc.invalidateQueries({ queryKey: ['routines'] })
+      invalidarPrecarga(qc)
+    }
+  }
+
+  // Repetir un entreno ya hecho en otro día cierra la vuelta (regla 5): se pide confirmación.
+  async function repetirHoy() {
+    if (!routine || !enVuelta) return
+    const faltan = vista.rutinas.filter((r) => r.estado !== 'hecha').map((r) => r.nombre)
+    const aviso = faltan.length
+      ? `Esto cierra la vuelta ${vista.numero} y empieza la siguiente con «${routine.nombre}». Quedarán sin hacer: ${faltan.join(', ')}.`
+      : `Esto empieza la vuelta siguiente con «${routine.nombre}».`
+    if (!window.confirm(`¿Completar «${routine.nombre}» otra vez hoy? ${aviso}`)) return
+    try {
+      await registrarCompletado(routine)
+    } catch {
+      toast.error('No se pudo guardar el día completado')
+    }
+  }
+  const hoy = fechaLocal()
+  const puedeRepetir = rutinaHecha && enVuelta?.tipo === 'entreno' && enVuelta.fecha_hecha !== hoy && !vista.fin
 
   return (
     <div className="min-h-dvh bg-dorfin-bg pb-nav">
@@ -215,11 +274,11 @@ export default function RutinaDetailPage() {
                 <div className="flex gap-1">
                   {ejercicios.map(ej => (
                     <div key={ej.id} className={`h-1.5 w-6 rounded-full transition-all duration-300 ${
-                      completados.includes(ej.id) ? 'bg-dorfin-green' : 'bg-dorfin-surface'
+                      rutinaHecha || completados.includes(ej.id) ? 'bg-dorfin-green' : 'bg-dorfin-surface'
                     }`} />
                   ))}
                 </div>
-                <span className="text-dorfin-faint text-xs">{completados.length}/{ejercicios.length}</span>
+                <span className="text-dorfin-faint text-xs">{hechos}/{ejercicios.length}</span>
               </div>
             )}
           </>
@@ -251,7 +310,7 @@ export default function RutinaDetailPage() {
         ) : (
           <>
             {ejercicios?.map((ej, i) => {
-              const hecho = completados.includes(ej.id)
+              const hecho = rutinaHecha || completados.includes(ej.id)
               return (
                 // Sin desplazamiento horizontal ni transition-all: framer-motion anima la entrada
                 // (opacidad y 6 px en vertical) y el CSS solo los colores al marcar «hecho».
@@ -259,6 +318,8 @@ export default function RutinaDetailPage() {
                 // (docs/arquitectura/visibilidad-movil.md, 2.4).
                 <motion.div
                   key={ej.id}
+                  data-testid={`ejercicio-${ej.id}`}
+                  data-hecho={String(hecho)}
                   initial={{ y: 6, opacity: 0 }}
                   animate={{ y: 0, opacity: 1 }}
                   transition={{ delay: Math.min(i, 5) * 0.03, duration: 0.2 }}
@@ -267,6 +328,8 @@ export default function RutinaDetailPage() {
                   }`}
                 >
                   <button
+                    data-testid={`marcar-ejercicio-${ej.id}`}
+                    aria-label={hecho ? `${ej.nombre}: hecho` : `Marcar ${ej.nombre} como hecho`}
                     onClick={() => marcarCompletado(ej.id)}
                     className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 transition-all ${
                       hecho ? 'bg-dorfin-green shadow-glow' : 'bg-dorfin-surface border border-dorfin-border'
@@ -302,6 +365,26 @@ export default function RutinaDetailPage() {
                 <p className="text-3xl mb-2">🎉</p>
                 <p className="font-display text-2xl text-dorfin-green">¡DÍA COMPLETADO!</p>
                 <p className="text-dorfin-muted text-sm mt-1">{ejercicios?.length} ejercicios terminados</p>
+                {enVuelta?.pendienteDeSubir && (
+                  <p className="text-yellow-300 text-xs mt-2 flex items-center justify-center gap-1">
+                    <Clock size={12} /> Guardado en el teléfono, pendiente de subir. Se guardará al volver la conexión.
+                  </p>
+                )}
+                {rutinaHecha && enVuelta?.fecha_hecha && enVuelta.fecha_hecha !== hoy && (
+                  <p className="text-dorfin-muted text-xs mt-2">Hecho el {enVuelta.fecha_hecha}, en la vuelta {vista.numero}</p>
+                )}
+                {rutinaHecha && (
+                  <div className="flex justify-center gap-4 mt-3">
+                    {puedeRepetir && (
+                      <button onClick={() => void repetirHoy()} className="text-xs text-dorfin-text underline min-h-11">
+                        Repetir hoy
+                      </button>
+                    )}
+                    <button onClick={() => void desmarcarDia()} className="text-xs text-dorfin-muted underline min-h-11">
+                      Desmarcar día
+                    </button>
+                  </div>
+                )}
               </motion.div>
             )}
 

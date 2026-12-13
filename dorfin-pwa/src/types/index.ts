@@ -71,6 +71,46 @@ export interface Routine {
   n?: number
 }
 
+// ── Ciclo por vueltas (GET /ciclo; docs/arquitectura/ciclo-entrenamiento.md, 6.3) ──
+export type TipoRutina = 'entreno' | 'descanso'
+export type EstadoRutinaCiclo = 'hecha' | 'pendiente' | 'no_hecha' | 'no_registrado'
+export type EstadoDiaCiclo = 'entreno' | 'descanso' | 'descanso_de_mas' | 'a_medias' | 'sin_entrenar'
+
+export interface CicloRutina {
+  rutina_id: number
+  nombre: string
+  posicion: number
+  tipo: TipoRutina
+  estado: EstadoRutinaCiclo
+  fecha_hecha: string | null
+  id_cliente: string | null
+}
+
+export interface CicloAnterior {
+  numero: number
+  inicio: string
+  fin: string
+  cerrada_por: 'completa' | 'repeticion'
+  retraso: number
+  no_hechas: string[]
+  no_registrados: string[]
+}
+
+export interface Ciclo {
+  /** null: aún no empieza (ningún día completado desde la última vuelta). */
+  numero: number | null
+  inicio: string | null
+  fin: string | null
+  cerrada_por: 'completa' | 'repeticion' | null
+  n: number
+  hechos: number
+  retraso: number
+  siguiente: number | null
+  rutinas: CicloRutina[]
+  dias: { fecha: string; estado: EstadoDiaCiclo }[]
+  anterior: CicloAnterior | null
+}
+
 export interface RoutineCreate {
   nombre: string
   dia: number

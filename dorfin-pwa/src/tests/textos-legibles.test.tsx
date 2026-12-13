@@ -19,7 +19,11 @@ const RUTINAS = [
 
 vi.mock('@/lib/api', async (original) => {
   const real = await original<typeof import('@/lib/api')>()
-  return { ...real, routinesApi: { ...real.routinesApi, list: vi.fn(async () => RUTINAS) } }
+  return {
+    ...real,
+    routinesApi: { ...real.routinesApi, list: vi.fn(async () => RUTINAS) },
+    cicloApi: { ...real.cicloApi, get: vi.fn(async () => null) },
+  }
 })
 
 import RutinasPage from '@/pages/RutinasPage'
