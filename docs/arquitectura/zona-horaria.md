@@ -3,8 +3,8 @@
 **Objetivo:** que la racha, «Esta semana», «completado hoy», el descanso registrado y la fecha
 de la grasa corporal usen el día del usuario (Colombia), no el del servidor (UTC).
 
-**Estado:** propuesta, pendiente de aprobación. Las pruebas ya están escritas y fallan con el
-código actual (sección 6); no hay nada implementado.
+**Estado:** aprobado el 13-12-2026 con las decisiones de la sección 8; implementado en la rama
+`fix/zona-horaria` (sección 9).
 
 ---
 
@@ -61,8 +61,10 @@ pruebas nuevas con **solo** ese cambio en la consulta: las 14 siguen fallando, a
   `X-Zona-Horaria: <Intl.DateTimeFormat().resolvedOptions().timeZone>` (p. ej.
   `America/Bogota`) a **todas** las peticiones. Si el navegador no da ninguna zona, no se envía
   la cabecera.
-- CORS: `allow_headers=["*"]` ya la admite. No añade peticiones previas (preflight): las
-  peticiones con `Authorization` ya las hacen, y el navegador las guarda en caché.
+- CORS: ver la sección 9.1 (orden de despliegue y cabeceras explícitas). No añade peticiones
+  previas (preflight) nuevas: las peticiones de la API ya las hacían por `Authorization` y
+  `Content-Type: application/json`. `warmUpApi` (`GET /` con `fetch`) no pasa por axios y sigue
+  sin cabeceras propias: petición simple, sin petición previa.
 
 ### 2.2 El servidor calcula «hoy» con ella
 
@@ -129,7 +131,7 @@ sin conexión no cambia de forma (no hace falta subir `VERSION_CACHE`).
 Rama `fix/zona-horaria` desde `main`, aparte del PR #9. Con la aprobación: un commit por tema
 (utilidad de zona + racha, rutinas, cliente, grasa), PR con CI en verde, sin fusionar.
 
-## 6. Pruebas (escritas; fallan con el código actual)
+## 6. Pruebas (fallan con `main`, pasan con la rama)
 
 `tests/test_zona_horaria.py` (backend, reloj congelado con `freezegun`; token emitido en el
 instante congelado):
@@ -165,3 +167,98 @@ America/Bogota y lo comprueba antes, para que también falle en el CI, que está
    mes) y la fecha de las medidas semanales de `mesociclos.py`? Son el mismo error y el mismo
    arreglo (`Depends(hoy_usuario)`); sin pruebas que lo pidan, los dejaría fuera.
 4. ¿Preparo la consulta de solo lectura de la sección 2.4?
+
+## 8. Decisiones (13-12-2026)
+
+1. Cabecera inválida o ausente: America/Bogota sin error, **y registrarlo en el log del
+   servidor**.
+2. `tzdata` en `requirements.txt`: sí.
+3. Incluir `get_stats` (inicio del mes) y la fecha de las medidas semanales de `mesociclos.py`:
+   sí.
+4. Consulta de solo lectura para Neon: sí. No se corrigen datos; eso se decide después.
+
+Antes de implementar, comprobar que la cabecera nueva no rompe nada mientras Render despliega
+(Vercel suele terminar antes): sección 9.1.
+
+## 9. Lo implementado
+
+Rama `fix/zona-horaria`, un commit por tema. Sin cambios de esquema ni de datos.
+
+| Tema | Archivos | Pruebas |
+|---|---|---|
+| `hoy_usuario`, racha (desde ayer si hoy no hay series), «Esta semana», mes de las estadísticas, log | `app/utils/zona_horaria.py`, `training_logs.py`, `requirements.txt` (`tzdata`) | `test_zona_horaria.py` (racha, zonas inválidas, Madrid/Bogotá, semana, estadísticas, log) |
+| `completado_hoy`, completar y descanso | `models/routine.py`, `routines.py` | completado de noche, completado al día siguiente, descanso |
+| Fecha de las medidas semanales | `mesociclos.py` | medidas semanales |
+| CORS con cabeceras explícitas | `main.py` | CORS explícito; backend anterior |
+| Cabecera en el cliente | `src/lib/api/client.ts` | `zona-horaria.test.tsx` §1 y §1b |
+| Fecha de la grasa corporal | `src/lib/hooks/index.ts` (`fechaLocal()`) | `zona-horaria.test.tsx` §2 |
+
+Backend: 47 pruebas (antes 25). Frontend: 129 en esta rama antes de unir `main` (antes 125).
+
+### 9.1 CORS y orden de despliegue
+
+**El riesgo:** `X-Zona-Horaria` no es una cabecera «simple», así que el navegador pregunta antes
+al servidor (petición previa OPTIONS) si la acepta. Si el backend que está en Render no la
+aceptara, todas las peticiones del frontend nuevo fallarían hasta que se desplegara el backend
+nuevo.
+
+**No pasa, ni con el backend anterior:**
+
+- El backend anterior tenía `allow_headers=["*"]` con `allow_credentials=True`. Con esa
+  configuración, Starlette responde a la petición previa devolviendo **las cabeceras pedidas**
+  (no un `*` literal, que los navegadores no aceptan con credenciales).
+- Comprobado contra **producción** el 13-12-2026: `OPTIONS /training-logs/streak` desde
+  `https://dorfin.vercel.app` pidiendo `authorization,content-type,x-zona-horaria` → **200**,
+  con `access-control-allow-headers: authorization,content-type,x-zona-horaria`.
+- La petición real con la cabecera: el backend anterior la ignora. Ningún endpoint lee
+  cabeceras desconocidas.
+- Prueba `test_backend_anterior_ya_aceptaba_la_cabecera`: monta una app con la configuración
+  CORS anterior y comprueba la petición previa y la petición real.
+
+Por tanto **no hace falta separar el backend en otro PR**: Vercel y Render pueden desplegar en
+cualquier orden. Si Render despliega después, mientras tanto el frontend nuevo habla con el
+backend anterior y todo funciona como hoy (con «hoy» en UTC hasta que termine).
+
+**El backend nuevo la permite de forma explícita:** `allow_headers` pasa de `["*"]` a
+`["Authorization", "Content-Type", "X-Zona-Horaria"]`, las únicas que envía la PWA (revisado:
+`client.ts` y `auth.ts`; `Accept` y similares no provocan petición previa). Prueba
+`test_cors_permite_la_cabecera_de_forma_explicita`.
+
+**Lo que haría falta vigilar:** si en el futuro la PWA envía otra cabecera propia, hay que
+añadirla a esa lista o las peticiones fallarán (la prueba de CORS recuerda dónde está).
+
+### 9.2 Registro en el log
+
+`app/utils/zona_horaria.py`, logger `dorfin.zona_horaria`:
+
+- Sin cabecera: `INFO` «Petición sin cabecera X-Zona-Horaria: se usa America/Bogota». Lo
+  generan las versiones de la PWA en caché anteriores a este cambio y llamadas sin la app
+  (p. ej. `curl`).
+- Cabecera no válida: `WARNING` con el valor recortado a 64 caracteres y escrito con `repr()`:
+  lo que manda el cliente nunca se escribe tal cual en el log.
+- Cabecera válida: nada.
+
+Solo se registra en los endpoints que necesitan «hoy» (racha, estadísticas, rutinas y medidas
+semanales), no en cada petición.
+
+### 9.3 Consulta de solo lectura para Neon
+
+`docs/consultas/descansos-con-fecha-de-manana.sql`. Se ejecuta en el editor SQL de Neon tal
+cual: va dentro de `BEGIN TRANSACTION READ ONLY` … `ROLLBACK`, y PostgreSQL rechaza cualquier
+escritura dentro (comprobado: `ERROR: cannot execute DELETE in a read-only transaction`).
+
+No se guarda la hora del registro, así que no hay certeza. Para cada descanso
+(`ejercicio_id = 0`) la consulta da su fecha, el día de la semana, las series de ese mismo día,
+los registros del día anterior y un diagnóstico: `segura: fecha futura`, `probable` (ese día
+también entrenaste y el anterior está vacío), `revisar: entrenó ese día`, `posible: día anterior
+vacío` o `probablemente correcta`. Probada con datos ficticios en un PostgreSQL 16 desechable:
+cada caso sale con su diagnóstico.
+
+### 9.4 Visto de paso, fuera de alcance (anotado, sin corregir)
+
+- `MesocicloPage.tsx`: al crear un mesociclo, `fecha_inicio` se calcula con
+  `new Date().toISOString()`, es decir, en UTC: creado de 19:00 a 24:00 en Colombia, empieza
+  mañana. Mismo arreglo (`fechaLocal()`), pero no estaba en lo aprobado.
+- `TrainingLog.__init__` (fecha por defecto si no llega ninguna) y `BaseModel`
+  (`fecha_creacion`) siguen en la fecha del servidor. La PWA siempre envía la fecha de las
+  series; `fecha_creacion` no se muestra.
