@@ -10,6 +10,7 @@ import { borrarCacheUsuario } from '@/lib/cacheConsultas'
 import { invalidarPrecarga } from '@/lib/precarga'
 import { fechaLocal, nuevoIdCliente } from '@/lib/sync/cola'
 import { claveHistorialGrasa, sincronizarGrasa, unirHistorial } from '@/lib/grasaServidor'
+import { shouldRetryQuery } from '@/lib/queryClient'
 
 /**
  * Cierra la sesión en el teléfono: credenciales, memoria y la caché guardada del usuario.
@@ -435,6 +436,11 @@ export function useGrasaCorporal() {
 //   - getHistorial devuelve la unión (las de otro dispositivo incluidas), sin duplicados;
 //   - saveHistorial guarda en el teléfono y después sube.
 // Sin conexión no sale ninguna petición y el historial es el local. El localStorage nunca se borra.
+/** Sin conexión o backend sin el endpoint: no hay respuesta nueva. Se lanza (y no se devuelve
+ * null) para que la consulta conserve su último dato bueno y su dataUpdatedAt: la copia
+ * guardada en el teléfono nunca se borra ni envejece (lectura-offline.md). No se reintenta. */
+class GrasaSinSincronizar extends Error {}
+
 export function useGrasaSincronizada() {
   const user = useAuthStore((s) => s.user)
   const qc = useQueryClient()
@@ -443,9 +449,14 @@ export function useGrasaSincronizada() {
 
   const { data } = useQuery({
     queryKey: clave,
-    queryFn: () => sincronizarGrasa(user!.id),
+    queryFn: async () => {
+      const remoto = await sincronizarGrasa(user!.id)
+      if (remoto === null) throw new GrasaSinSincronizar('mediciones de grasa sin sincronizar')
+      return remoto
+    },
     enabled: !!user?.id,
     staleTime: 0,
+    retry: (fallos, error) => !(error instanceof GrasaSinSincronizar) && shouldRetryQuery(fallos, error),
   })
 
   const getHistorial = (): EntradaHistorial[] => unirHistorial(local.getHistorial(), data ?? [])

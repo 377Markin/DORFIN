@@ -490,6 +490,11 @@ demás:
   `['mediciones-grasa']` añadida a `CLAVES_PERSISTIDAS`, para leerla sin conexión. Es una
   clave nueva, no cambia la forma de ninguna guardada: se actualiza `HUELLA_API` sin subir
   `VERSION_CACHE`.
+  Implementado como `['mediciones-grasa', id]`. Sin conexión o con el 404 de un backend sin el
+  endpoint, la consulta falla a propósito, sin reintentos, en vez de devolver `null`. Así
+  conserva su último dato bueno y su `dataUpdatedAt`, y la copia del teléfono no empeora.
+- Implementado: `useGrasaCorporal()` sigue igual, solo con el `localStorage`.
+  `useGrasaSincronizada()` le añade la consulta y la unión, y es el que usan las dos pantallas.
 - `useGrasaCorporal()` mantiene sus funciones (`getHistorial`, `saveHistorial`,
   `getUltimaMedicion`, `getEvolucion`), así que `CuerpoDorfinPage` y `MesocicloPage` apenas
   cambian. Pero el historial pasa a ser **la unión** de las del servidor y las locales aún no

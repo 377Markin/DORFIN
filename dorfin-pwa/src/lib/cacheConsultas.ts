@@ -40,6 +40,7 @@ export const CLAVES_PERSISTIDAS = new Set([
   'streak',
   'stats',
   'mesociclo-activo',
+  'mediciones-grasa',   // historial de grasa del servidor (perfil.md, 9.3)
 ])
 
 /** Espera máxima entre escrituras (una escritura como mucho cada `esperaMs`). */
