@@ -187,7 +187,7 @@ export function confirmar(opciones: OpcionesConfirmacion): Promise<boolean>
 
 | # | Antes | Después |
 |---|---|---|
-| 1, 2 | `borrado.ts` devuelve `boolean`; `if (confirmarBorrarX(n)) mutate(id)` | `borrado.ts` devuelve `Promise<boolean>` (mismos textos, con `conservaHistorial: true`). En la página: `conRed(async () => { if (!(await confirmarBorrarX(n))) return; if (navegadorSinRed()) { aviso sin conexión; return } mutate(id) })`. `exigirConexion` acepta la función asíncrona sin cambios (ignora la promesa). |
+| 1, 2 | `borrado.ts` devuelve `boolean`; `if (confirmarBorrarX(n)) mutate(id)` | `borrado.ts` devuelve `Promise<boolean>` (mismos textos, con `conservaHistorial: true`). En la página: `conRed(async () => { if (!(await confirmarBorrarX(n))) return; if (sinConexionAhora()) { avisarSinConexion(); return } mutate(id) })`. `exigirConexion` acepta la función asíncrona sin cambios (ignora la promesa). |
 | 3 | `if (enCola > 0 && !window.confirm(...)) return` | `if (enCola > 0 && !(await confirmar({...}))) return`; `cerrarSesion` pasa a `async`. |
 | 4, 5 | `onClick={() => { if (window.confirm(...)) void descartar(id) }}` | `onClick={async () => { if (await confirmar({...})) await descartarConAviso(id) }}`, con `try/catch` y `toast.error('No se pudo descartar')`. El desplegable se queda abierto detrás del velo y muestra la lista actualizada al cerrar. |
 | 6 | `if (!window.confirm(...)) return` y sigue con el `enVuelta` leído antes | `if (!(await confirmar({...}))) return` y **vuelve a leer** si sigue en la cola antes de decidir entre quitarlo de la cola o llamar al servidor (4.2). |
@@ -214,7 +214,7 @@ Para que el fallo **se vea**, se cubren en esta entrega (decisión 8) los huecos
 
 | Qué cambia | Dónde importa | Qué se hace |
 |---|---|---|
-| Se cae la red | 1, 2 (`conRed` solo miró **antes** de abrir) | Volver a comprobar `navegadorSinRed()` después del `await`; si no hay red, el aviso «Sin conexión» de siempre (`MENSAJE_SIN_CONEXION`) y no se llama a la API. Sin esto, el interceptor de axios corta la petición y, sin `onError`, no se vería nada. |
+| Se cae la red | 1, 2 (`conRed` solo miró **antes** de abrir) | Volver a comprobar la conexión después del `await` (`sinConexionAhora()` en `red.ts`: lo mismo que `useSinConexion` más `navigator.onLine`, leído en ese momento); si no hay red, el aviso «Sin conexión» de siempre (`MENSAJE_SIN_CONEXION`) y no se llama a la API. Sin esto, el interceptor de axios corta la petición y, sin `onError`, no se vería nada. |
 | El sincronizador sube el día completado | 6 (el cierre recuerda `enVuelta.pendienteDeSubir = true`) | Hoy se haría `quitarCompletado` sobre algo que ya no está en la cola: no se desmarcaría en el servidor, pero sí se borrarían las marcas locales. Se vuelve a mirar la cola después del `await` y, si ya no está, se sigue por el camino del servidor (que exige red). |
 | La cola cambia | 3 (el número del texto) | Sin efecto: se cierra sesión igual y la cola se conserva en el teléfono. |
 | La serie ya no está en la cola | 4, 5 | `descartar` de algo que ya no está no hace nada (`delete` de Dexie sobre una clave inexistente). |
@@ -391,3 +391,30 @@ la página, y con «Reducir movimiento» el aviso aparece sin subir.
 9. **«Eliminar cuenta» queda fuera**, como pendiente aparte (sección 8): merece una
    confirmación más fuerte.
 10. **Título corto** en `font-display` («BORRAR RUTINA») y la pregunta completa en el texto.
+
+## 10. Lo implementado
+
+Rama `fix/dialogos-confirmacion`, en el orden de la sección 7. Solo frontend; sin
+dependencias nuevas.
+
+| Tema | Archivos |
+|---|---|
+| `confirmar()` y el aviso | `src/lib/confirmacion.ts`, `src/components/shared/DialogoConfirmacion.tsx`, `App.tsx`, `index.css` (`.pb-hoja`, `.max-h-hoja`) |
+| Papeleras + red comprobada al confirmar | `src/lib/borrado.ts`, `src/lib/red.ts` (`sinConexionAhora`, `avisarSinConexion`), `RutinasPage.tsx`, `RutinaDetailPage.tsx` |
+| Cerrar sesión | `PerfilPage.tsx` |
+| Descartar serie / día | `SeriesPendientes.tsx` |
+| Desmarcar (cola leída de IndexedDB al confirmar) y repetir hoy | `RutinaDetailPage.tsx` |
+| Avisar de los fallos | `hooks/index.ts` (`useDeleteRoutine`), `RutinaDetailPage.tsx`, `SeriesPendientes.tsx` |
+
+Pruebas nuevas o adaptadas: `dialogo-confirmacion.test.tsx` (20),
+`dialogo-confirmacion-movimiento.test.tsx` (1), `confirmar-borrado.test.tsx` (4 adaptadas + 4),
+`ciclo.test.tsx` (2 adaptadas + 3), `cerrar-sesion-cola.test.tsx` (3),
+`descartar-pendientes.test.tsx` (6) y `sin-window-confirm.test.ts` (1). Suite: 263 pruebas
+(antes 225). La prueba del desmarcado con la cola ya subida se comprobó también a la inversa:
+con la lógica anterior (usar lo leído antes de abrir el aviso), falla.
+
+**Visto de paso, fuera de alcance (anotado, sin corregir):** en `lectura-offline.test.tsx`,
+E1 y F5 fallan de vez en cuando con la suite completa, igual en `main` que en la rama. F5 falla
+siempre si se ejecuta sola (`-t F5`), también en `main`: depende del estado que dejan pruebas
+anteriores del archivo.
+
