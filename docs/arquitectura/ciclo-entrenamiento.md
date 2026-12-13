@@ -341,6 +341,25 @@ Se crea a mano **antes de fusionar** el PR del backend; después `create_all` ya
 - **Si algo saliera mal en otras tablas** (no debería: solo hay `CREATE`): Neon → Branches → *Restore*
   desde la rama de respaldo.
 
+#### Ejecutado en producción (13-12-2026, hora de Colombia)
+
+- **Rama de respaldo:** `respaldo-antes-ciclo-2026-12-13` (padre: producción, *Auto-delete: Never*).
+- **Recuento** (SQL Editor de Neon):
+
+  | | usuarios | registros | mesociclos | rutinas | ejercicios_de_rutina | ejercicios_catalogo | mediciones_grasa | codigos_reset |
+  |---|---|---|---|---|---|---|---|---|
+  | antes | 3 | 199 | 5 | 19 | 78 | 0 | 1 | 0 |
+  | después | 3 | 199 | 5 | 19 | 78 | 0 | 1 | 0 |
+
+- **Incidencia:** la primera vez se pulsó *Rollback* en vez de *Commit* en DBeaver y se deshicieron las 6
+  sentencias (comprobado en Neon: las tablas no existían). Se cambió DBeaver a modo **Auto** y se repitió el
+  script: 6 sentencias sin error, confirmadas automáticamente.
+- **Comprobación** (SQL Editor de Neon): `dias_completados` 11 columnas y `vueltas` 8; 6 índices (3 por
+  tabla); 0 filas en las dos.
+- **DBeaver queda en modo Auto:** en los próximos scripts cada sentencia se confirma sola y **no hace falta
+  pulsar *Commit*** (tampoco hay *Rollback* posible: para un script con varias sentencias que deban ir
+  juntas, volver al modo manual o envolverlo en `BEGIN; … COMMIT;`).
+
 ### 6.3 API
 
 - `POST /ciclo/completados` — `{ id_cliente, rutina_id, fecha, momento, tipo }`. Idempotente: el mismo
