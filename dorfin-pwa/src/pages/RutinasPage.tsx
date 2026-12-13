@@ -1,18 +1,20 @@
 import { useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Plus, Dumbbell, Moon, Trash2, X, Check, History, ChevronDown, ChevronUp } from 'lucide-react'
-import { useRoutines, useCreateRoutine, useDeleteRoutine } from '@/lib/hooks'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { Plus, Dumbbell, Moon, Trash2, X, Check, History, ChevronDown, ChevronUp, Clock } from 'lucide-react'
+import toast from 'react-hot-toast'
+import { useRoutines, useCreateRoutine, useDeleteRoutine, useVistaCiclo } from '@/lib/hooks'
+import { useQuery } from '@tanstack/react-query'
 import { useIsRestoring } from '@tanstack/react-query'
-import { routinesApi, trainingLogsApi } from '@/lib/api'
+import { trainingLogsApi } from '@/lib/api'
+import type { Routine } from '@/types'
+import { registrarCompletado } from '@/lib/sync'
 import { EmptyState, Skeleton, PageHeader } from '@/components/shared'
 import { NotaSinSincronizar } from '@/components/shared/SeriesPendientes'
 import { useQueryClient } from '@tanstack/react-query'
-import { useSinConexion, exigirConexion, navegadorSinRed } from '@/lib/red'
-import { invalidarPrecarga } from '@/lib/precarga'
+import { useSinConexion, exigirConexion } from '@/lib/red'
 import { confirmarBorrarRutina } from '@/lib/borrado'
-import { etiquetaDia } from '@/lib/ciclo'
+import { etiquetaDia, type VistaCiclo } from '@/lib/ciclo'
 
 const MUSCLE_GROUPS = [
   'Pectoral, hombro y tríceps',
@@ -170,6 +172,52 @@ function HistorialSheet({ onClose }: { onClose: () => void }) {
   )
 }
 
+const ESTILO_DIA: Record<string, { clase: string; texto: string }> = {
+  entreno:         { clase: 'bg-dorfin-green', texto: 'entreno' },
+  descanso:        { clase: 'bg-dorfin-purple', texto: 'descanso' },
+  descanso_de_mas: { clase: 'border border-dorfin-purple', texto: 'descanso de más' },
+  a_medias:        { clase: 'bg-yellow-300', texto: 'a medias' },
+  sin_entrenar:    { clase: 'bg-dorfin-surface border border-dorfin-border', texto: 'sin entrenar' },
+}
+
+/** «Vuelta 3 · 4 de 7 · 1 día de retraso», la tira de días y, si la hay, la vuelta anterior. */
+function ResumenVuelta({ vista }: { vista: VistaCiclo }) {
+  const a = vista.anterior
+  const faltaron = a ? [...a.no_hechas.map((n) => `${n}: no hecha`), ...a.no_registrados.map((n) => `${n}: no registrado`)] : []
+  return (
+    <div className="card p-4 space-y-2" data-testid="resumen-vuelta">
+      <div className="flex items-baseline justify-between gap-2">
+        <p className="text-dorfin-text text-sm font-semibold">
+          {vista.empezada ? `Vuelta ${vista.numero}` : 'Vuelta nueva'}
+          <span className="text-dorfin-muted font-normal"> · {vista.hechos} de {vista.n}</span>
+        </p>
+        <p className={`text-xs ${vista.retraso > 0 ? 'text-yellow-300' : 'text-dorfin-muted'}`}>
+          {vista.fin
+            ? '✓ Vuelta completa'
+            : vista.retraso > 0
+              ? `${vista.retraso} ${vista.retraso === 1 ? 'día' : 'días'} de retraso`
+              : vista.empezada ? 'Al día' : 'Empieza con el primer día que completes'}
+        </p>
+      </div>
+      {vista.dias.length > 0 && (
+        <div className="flex gap-1" aria-label="Días de esta vuelta">
+          {vista.dias.map((d) => (
+            <span key={d.fecha} title={`${d.fecha}: ${ESTILO_DIA[d.estado]?.texto ?? d.estado}`}
+              className={`h-2 flex-1 max-w-8 rounded-full ${ESTILO_DIA[d.estado]?.clase ?? 'bg-dorfin-surface'}`} />
+          ))}
+        </div>
+      )}
+      {a && !vista.fin && (
+        <p className="text-dorfin-muted text-xs">
+          Vuelta {a.numero} {a.cerrada_por === 'completa' ? 'completa' : 'cerrada'}
+          {a.retraso > 0 ? ` con ${a.retraso} ${a.retraso === 1 ? 'día' : 'días'} de retraso` : ''}
+          {faltaron.length > 0 && <span className="text-red-300"> · {faltaron.join(' · ')}</span>}
+        </p>
+      )}
+    </div>
+  )
+}
+
 export default function RutinasPage() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -183,51 +231,26 @@ export default function RutinasPage() {
   const conRed = <A extends unknown[]>(f: (...a: A) => void) => exigirConexion(sinConexion, f)
   const [showHistorial, setShowHistorial] = useState(false)
 
-// Detectar ciclo completo y resetear después de 5 horas
-  const CICLO_KEY = `dorfin-ciclo-completado-u${routines?.[0]?.usuario_id}`
-  
-  useEffect(() => {
-    if (!routines || routines.length === 0) return
-    
-    const todosCompletos = routines.every(r => r.completado_hoy === true)
-    
-    if (todosCompletos) {
-      const yaGuardado = localStorage.getItem(CICLO_KEY)
-      if (!yaGuardado) {
-        // Guardar momento en que se completó el ciclo
-        localStorage.setItem(CICLO_KEY, String(Date.now()))
-      } else {
-        const completadoEn = parseInt(yaGuardado)
-        const cincoHoras = 5 * 60 * 60 * 1000
-        if (Date.now() - completadoEn >= cincoHoras && !navegadorSinRed()) {
-          // Han pasado 5 horas — resetear
-          localStorage.removeItem(CICLO_KEY)
-          routinesApi.resetCiclo().then(() => {
-            qc.invalidateQueries({ queryKey: ['routines'] })
-            invalidarPrecarga(qc)
-          })
-        }
-      }
-    } else {
-      // Si no todos están completos, limpiar el timer
-      localStorage.removeItem(CICLO_KEY)
-    }
-  }, [routines])
+  // La vuelta del ciclo (servidor + cola del teléfono). Sin reinicio a las 5 h: una rutina sigue
+  // hecha hasta que cierra la vuelta (docs/arquitectura/ciclo-entrenamiento.md).
+  const { vista } = useVistaCiclo()
+  const estadoDe = (id: number) => vista.rutinas.find((r) => r.rutina_id === id)
 
   useEffect(() => {
     qc.invalidateQueries({ queryKey: ['routines'] })
+    qc.invalidateQueries({ queryKey: ['ciclo'] })
   }, [])
 
   const createMutation = useCreateRoutine()
   const deleteMutation = useDeleteRoutine()
-  const registrarDescansoMutation = useMutation({
-    mutationFn: (id: number) => routinesApi.registrarDescanso(id),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['routines'] })
-      qc.invalidateQueries({ queryKey: ['streak'] })
-      invalidarPrecarga(qc)
-    },
-  })
+  // Descanso: por la cola, también sin red; disponible todos los días (regla 6).
+  const registrarDescanso = async (routine: Routine) => {
+    try {
+      await registrarCompletado(routine)
+    } catch {
+      toast.error('No se pudo registrar el descanso')
+    }
+  }
   const [showForm, setShowForm] = useState(false)
   const [nombre, setNombre] = useState('')
   const [dia, setDia] = useState(1)
@@ -269,6 +292,7 @@ export default function RutinasPage() {
       </div>
 
       <div className="px-5 space-y-3">
+        {!isLoading && (routines?.length ?? 0) > 0 && <ResumenVuelta vista={vista} />}
         {isLoading ? (
           Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-24 w-full" />)
         ) : routines === undefined ? (
@@ -293,14 +317,18 @@ export default function RutinasPage() {
         ) : (
           routines?.map((routine, i) => {
             const isRest = routine.nombre.toLowerCase().includes('descanso')
-            const isFirst = routine.completado_hoy === true
-            const isRestDone = isRest && isFirst
+            const enVuelta = estadoDe(routine.id)
+            const isFirst = enVuelta?.estado === 'hecha'
+            const registradoHoy = enVuelta?.registradoHoy === true
+            const esSiguiente = vista.siguiente === routine.id
 
             return (
               // Entrada corta y sin transition-all (ver RutinaDetailPage); la pulsación la
               // anima framer-motion (whileTap) en vez de active:scale + transition-all.
               <motion.div
                 key={routine.id}
+                data-testid={`rutina-${routine.id}`}
+                data-estado={enVuelta?.estado ?? 'pendiente'}
                 initial={{ y: 6, opacity: 0 }}
                 animate={{ y: 0, opacity: 1 }}
                 transition={{ delay: Math.min(i, 5) * 0.03, duration: 0.2 }}
@@ -324,20 +352,30 @@ export default function RutinasPage() {
                       <span className={`text-xs font-bold tracking-widest uppercase ${isFirst ? 'text-dorfin-bg/70' : 'text-dorfin-muted'}`}>
                         {etiquetaDia(routine)}
                       </span>
+                      {esSiguiente && (
+                        <span className="text-[10px] font-bold uppercase tracking-widest text-dorfin-green border border-dorfin-green rounded-full px-2 py-0.5">
+                          Siguiente
+                        </span>
+                      )}
                     </div>
                     <h3 className={`font-body font-semibold text-lg leading-tight ${isFirst ? 'text-dorfin-bg' : 'text-dorfin-text'}`}>
                       {routine.nombre}
                     </h3>
-                    {isRest && !isRestDone && (
+                    {enVuelta?.pendienteDeSubir && (
+                      <p className="text-dorfin-bg/70 text-xs mt-1 flex items-center gap-1">
+                        <Clock size={12} /> pendiente de subir
+                      </p>
+                    )}
+                    {isRest && !registradoHoy && (
                       <button
-                        onClick={(e) => { e.stopPropagation(); conRed(() => registrarDescansoMutation.mutate(routine.id))() }}
+                        onClick={(e) => { e.stopPropagation(); void registrarDescanso(routine) }}
                         className="mt-2 text-xs font-medium bg-dorfin-surface hover:bg-dorfin-border text-dorfin-text border border-dorfin-purple rounded-lg px-3 py-2 transition-colors"
                       >
                         ✓ Registrar descanso de hoy
                       </button>
                     )}
-                    {isRestDone && (
-                      <p className="text-dorfin-bg/70 text-xs mt-1">✓ Descanso registrado hoy</p>
+                    {isRest && registradoHoy && (
+                      <p className={`text-xs mt-1 ${isFirst ? 'text-dorfin-bg/70' : 'text-dorfin-muted'}`}>✓ Descanso registrado hoy</p>
                     )}
                   </div>
                   <button
