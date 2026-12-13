@@ -10,11 +10,12 @@
  * a segundo plano (visibilitychange → hidden), como en el iPhone.
  * «Suspender» = el reloj avanza (Date) pero el temporizador no corre.
  */
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
 import { AxiosError, type InternalAxiosRequestConfig, type AxiosResponse } from 'axios'
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import toast from 'react-hot-toast'
 
 import apiClient from '@/lib/api/client'
 import { createQueryClient } from '@/lib/queryClient'
@@ -196,6 +197,14 @@ function fotoDe(cambios: Partial<EjercicioEnCurso> = {}): EjercicioEnCurso {
 
 const guardarFoto = (f: EjercicioEnCurso) => localStorage.setItem(claveEnCurso(f.usuario_id), JSON.stringify(f))
 
+beforeAll(() => {
+  // El aviso de confirmación y los avisos miran prefers-reduced-motion.
+  window.matchMedia = ((q: string) => ({
+    matches: false, media: q, onchange: null,
+    addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia
+})
+
 beforeEach(async () => {
   localStorage.clear()
   if (!db.isOpen()) await db.open()
@@ -214,6 +223,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   cleanup()
+  toast.remove() // los avisos viven en un almacén global: no pasan a la prueba siguiente
   for (const qc of clientes) qc.clear()
   clientes = []
   await waitFor(() => expect(useColaStore.getState().sincronizando).toBe(false))
@@ -300,7 +310,9 @@ describe('3-5. Descanso por hora de fin', () => {
     vi.setSystemTime(Date.now() + 61_000)
     abrirApp(SENTADILLA_DESDE_RUTINA)
     expect(await screen.findByText(/Serie 2 de 4 — 50% del peso/)).toBeInTheDocument()
-    expect(screen.queryByText('Descanso aproximación')).not.toBeInTheDocument()
+    // Sin descanso en marcha (el temporizador puede tardar lo que dura su animación de salida).
+    expect(useWorkoutStore.getState().enCurso?.descanso).toBeNull()
+    await waitFor(() => expect(screen.queryByText('Descanso aproximación')).not.toBeInTheDocument())
   })
 })
 
@@ -357,8 +369,9 @@ describe('6-8. Reanudar, caducidad y usuario', () => {
     expect(screen.queryByText(/a medias/)).not.toBeInTheDocument()
     cleanup()
 
-    conRed = false
     abrirApp(SENTADILLA_DESDE_RUTINA)
+    expect(await screen.findByText('102.5KG / 5 REPS / RIR 2')).toBeInTheDocument()
+    conRed = false // la serie se queda en la cola
     await saltarAproximacion()
     await completarSerie()
     await waitFor(async () => expect(await db.series_pendientes.count()).toBe(1))
@@ -448,6 +461,8 @@ describe('9-13. Coherencia con la cola y «la última vez»', () => {
     })
 
     abrirApp(SENTADILLA_DESDE_RUTINA)
+    // El cruce con la cola es asíncrono (lee IndexedDB).
+    await waitFor(() => expect(useWorkoutStore.getState().enCurso?.series[0].completada).toBe(true))
     expect((await serieEnPantalla()).textContent).toMatch(/^2 de 4/)
     expect(useWorkoutStore.getState().enCurso!.series[0]).toMatchObject({
       completada: true, idCliente: cuerpo.id_cliente, peso: 105, repeticiones: 6, rir: 1,
@@ -487,10 +502,11 @@ describe('9-13. Coherencia con la cola y «la última vez»', () => {
     guardarFoto(fotoDe({ fase: 'warmup', aproximacion: 1 }))
     bd.push({ ...cuerpoSerie({ ejercicio_id: 3, series: 1, repeticiones: '3', rir: 0, descanso: '90s', anotaciones: '120' }), id: 1, usuario_id: USUARIO })
     abrirApp(SENTADILLA_DESDE_RUTINA)
-    // 50 % de 102.5 = 51.25 → 50 (múltiplo de 2.5); con 120 serían 60.
+    // 50 % de 102.5 = 51.25 → 52.5 (múltiplo de 2.5); con 120 serían 60.
     expect(await screen.findByText(/Serie 2 de 4 — 50% del peso/)).toBeInTheDocument()
     await new Promise((r) => setTimeout(r, 100))
-    expect(screen.getAllByText('50').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('52.5').length).toBeGreaterThan(0)
+    expect(screen.queryByText('60')).not.toBeInTheDocument()
     expect(screen.getByText('102.5KG / 5 REPS / RIR 2')).toBeInTheDocument()
   })
 })
@@ -511,7 +527,7 @@ describe('14-16. Escrituras, copias inválidas y otro ejercicio', () => {
     await saltarAproximacion()
     await screen.findByText('Completar serie')
     escrituras.length = 0
-    const mas = screen.getByRole('button', { name: 'Subir Repeticiones' })
+    const mas = await screen.findByRole('button', { name: 'Subir Repeticiones' })
     fireEvent.pointerDown(mas)
     await new Promise((r) => setTimeout(r, 1000))
     fireEvent.pointerUp(mas)
@@ -558,5 +574,13 @@ describe('14-16. Escrituras, copias inválidas y otro ejercicio', () => {
     fireEvent.click(await screen.findByText('Zancada', { selector: 'h3' }))
     await waitFor(() => expect(ruta).toBe('/ejercicio/4'))
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+
+  it('17. El ejercicio ya no está en la rutina: al saberlo, la copia se descarta (las series no se tocan)', async () => {
+    guardarFoto(fotoDe({ ejercicio: { id: 99, nombre: 'Prensa', musculo: 'Pierna', descripcion: '' } as any }))
+    abrirApp('/rutinas/1')
+    expect(await screen.findByText('Zancada', { selector: 'h3' })).toBeInTheDocument()
+    await waitFor(() => expect(leerFoto()).toBeNull())
+    expect(screen.queryByText(/Prensa a medias/)).not.toBeInTheDocument()
   })
 })
