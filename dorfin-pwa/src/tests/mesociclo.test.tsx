@@ -121,10 +121,10 @@ describe('1. Fecha de inicio', () => {
 describe('2. Avisos de error', () => {
   it('si el servidor rechaza el mesociclo, se muestra su mensaje', async () => {
     const aviso = vi.spyOn(toast, 'error')
-    simularApi(() => error422('El peso inicial debe ser mayor que 0 y como mucho 400 kg.'))
+    simularApi(() => error422('Con medidas semanales, la duración debe ser 8, 12, 16 o 24 semanas.'))
     pintar(<MesocicloPage />)
-    await crearMesociclo('500')
-    await waitFor(() => expect(aviso).toHaveBeenCalledWith('El peso inicial debe ser mayor que 0 y como mucho 400 kg.'))
+    await crearMesociclo('75')
+    await waitFor(() => expect(aviso).toHaveBeenCalledWith('Con medidas semanales, la duración debe ser 8, 12, 16 o 24 semanas.'))
   })
 
   it('con el peso vacío, avisa y no envía nada', async () => {

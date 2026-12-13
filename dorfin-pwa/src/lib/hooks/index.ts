@@ -132,6 +132,7 @@ export function useCreateLog() {
 
 // ── Routines ──────────────────────────────────────────────────
 import { routinesApi, exercisesApi, mesociclosApi } from '@/lib/api'
+import { mensajeDelServidor } from '@/lib/api/errores'
 import type { RoutineCreate, MesocicloCreate } from '@/types'
 
 export function useRoutines() {
@@ -235,6 +236,8 @@ export function useCreateMesociclo() {
       qc.invalidateQueries({ queryKey: ['mesociclo-activo'] })
       toast.success('Mesociclo creado')
     },
+    // Antes, un 422 dejaba la hoja abierta sin decir nada (docs/arquitectura/mesociclo.md, 1.1).
+    onError: (e) => toast.error(mensajeDelServidor(e, 'No se pudo crear el mesociclo')),
   })
 }
 
