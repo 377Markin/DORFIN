@@ -17,6 +17,7 @@ import { COLORES } from '@/lib/colores'
 import { BottomNav } from '@/components/shared/BottomNav'
 import { FondoBarraEstado } from '@/components/shared/FondoBarraEstado'
 import { Avisos, ESTILO_CONTENEDOR_AVISOS } from '@/components/shared/Avisos'
+import { TemporizadorDescanso, VARIABLE_ALTO_TEMPORIZADOR } from '@/components/shared/TemporizadorDescanso'
 import { BarraAvisos } from '@/components/shared/BarraAvisos'
 import { useRedStore } from '@/lib/red'
 import { db } from '@/lib/db'
@@ -127,15 +128,16 @@ describe('2. Zonas seguras (sección 3.1 y 3.4)', () => {
 // ── Franja que iOS 27 difumina bajo la barra de estado (sección 10) ──────────
 // Evalúa una expresión CSS de index.css con una zona segura dada: env(), var(), calc(),
 // min(), max(), rem y px. Suficiente para las reglas de este archivo.
-function evaluarCss(expr: string, insetTop: number, vars: Record<string, string> = {}): number {
+function evaluarCss(expr: string, insetTop: number, vars: Record<string, string> = {}, insetBottom = 0): number {
   const raiz = (css.match(/:root\s*\{([^}]*)\}/) ?? ['', ''])[1]
-  const definidas: Record<string, string> = { '--alto-barra-avisos': '0px', ...vars }
+  const definidas: Record<string, string> = { '--alto-barra-avisos': '0px', '--alto-temporizador': '0px', ...vars }
   for (const [, k, v] of raiz.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) if (!(k in vars)) definidas[k] = v.trim()
   let e = expr
   for (let i = 0; i < 10 && /var\(/.test(e); i++) {
     e = e.replace(/var\((--[\w-]+)(?:,\s*([^()]*))?\)/g, (_, k, porDefecto) => `(${definidas[k] ?? porDefecto ?? 'NaN'})`)
   }
   e = e.replace(/env\(safe-area-inset-top\)/g, String(insetTop))
+    .replace(/env\(safe-area-inset-bottom\)/g, String(insetBottom))
     .replace(/([\d.]+)rem/g, (_, n) => String(Number(n) * 16))
     .replace(/([\d.]+)px/g, '$1')
     .replace(/calc\(/g, '(').replace(/\bmin\(/g, 'Math.min(').replace(/\bmax\(/g, 'Math.max(')
@@ -187,15 +189,44 @@ describe('3. Avisos (sección 3.2)', () => {
     return mensaje.parentElement as HTMLElement // la «barra» del aviso, con su estilo
   }
 
-  it('el contenedor se coloca 8 px por debajo de la zona segura superior, no a 16 px del borde', () => {
-    expect(ESTILO_CONTENEDOR_AVISOS.top).toBe('calc(env(safe-area-inset-top) + 8px)')
+  it('los avisos salen abajo, encima de la barra inferior y del temporizador (sección 10.3)', async () => {
+    // Arriba tapaban «‹ Volver» y el título, y caían en la franja que difumina iOS.
+    expect(ESTILO_CONTENEDOR_AVISOS.bottom)
+      .toBe('calc(5rem + env(safe-area-inset-bottom) + var(--alto-temporizador, 0px) + 8px)')
+    expect(ESTILO_CONTENEDOR_AVISOS.top).toBeUndefined()
     render(<Avisos />)
+    act(() => { toast('aviso abajo') })
+    const mensaje = await screen.findByText('aviso abajo')
     const contenedor = document.querySelector('[data-rht-toaster]') as HTMLElement
-    // jsdom descarta env(); lo que importa es que ya no quede el 16px por defecto.
-    expect(contenedor.style.top).not.toBe('16px')
-    // Por encima de la banda de la barra de estado y de la barra de avisos (z-55/56).
+    // react-hot-toast ancla cada aviso al borde inferior del contenedor en «bottom-center».
+    const envoltorio = [...contenedor.children].find((e) => e.contains(mensaje)) as HTMLElement
+    expect(envoltorio.style.bottom).toBe('0px')
+    expect(envoltorio.style.top).toBe('')
+    // Por encima de la banda de la barra de estado, la barra de avisos y la barra inferior.
     expect(Number(contenedor.style.zIndex)).toBeGreaterThan(56)
     cleanup()
+    act(() => toast.remove())
+  })
+
+  it('con el iPhone 15 Pro, el aviso queda por encima de la barra inferior y del temporizador', () => {
+    const NAV = 76 + 34          // alto medido de la barra inferior + indicador de inicio
+    const TEMPORIZADOR = 82      // alto medido del temporizador de descanso
+    const fondoTemporizador = 80 + 34 // bottom: calc(5rem + env(safe-area-inset-bottom))
+    const sinTemporizador = evaluarCss(ESTILO_CONTENEDOR_AVISOS.bottom as string, 59, {}, 34)
+    expect(sinTemporizador).toBeGreaterThan(NAV)
+    const conTemporizador = evaluarCss(ESTILO_CONTENEDOR_AVISOS.bottom as string, 59, { '--alto-temporizador': `${TEMPORIZADOR}px` }, 34)
+    expect(conTemporizador).toBeGreaterThanOrEqual(fondoTemporizador + TEMPORIZADOR + 8)
+  })
+
+  it('el temporizador de descanso publica su alto y lo devuelve a 0 al cerrarse', () => {
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => 82 })
+    const raiz = document.documentElement
+    const { unmount } = render(<TemporizadorDescanso seconds={90} onStop={() => {}} />)
+    expect(screen.getByText('1:30')).toBeInTheDocument()
+    expect(raiz.style.getPropertyValue(VARIABLE_ALTO_TEMPORIZADOR)).toBe('82px')
+    unmount()
+    expect(raiz.style.getPropertyValue(VARIABLE_ALTO_TEMPORIZADOR)).toBe('0px')
+    delete (HTMLElement.prototype as { offsetHeight?: number }).offsetHeight
   })
 
   for (const [tipo, borde] of [['success', 'rgb(57, 255, 20)'], ['error', 'rgb(255, 68, 68)'], ['blank', 'rgb(124, 92, 191)']] as const) {
