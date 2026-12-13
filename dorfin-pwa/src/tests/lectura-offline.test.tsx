@@ -32,7 +32,7 @@ import { db } from '@/lib/db'
 import { sincronizador, useColaStore, iniciarSincronizador, refrescarCola, type SeriePendiente } from '@/lib/sync'
 import { iniciarEstadoDeRed, useRedStore } from '@/lib/red'
 import {
-  HUELLA_API, MAX_EDAD_CACHE_MS, VERSION_CACHE, claveCache, crearPersister, debePersistir, persistencia,
+  HUELLA_API, MAX_EDAD_CACHE_MS, VERSION_CACHE, claveCache, crearPersister, debePersistir, persistencia, vaciarGuardados,
 } from '@/lib/cacheConsultas'
 import { cerrarSesionLocal } from '@/lib/hooks'
 import { ProveedorConsultas } from '@/components/shared/ProveedorConsultas'
@@ -188,6 +188,19 @@ beforeEach(async () => {
 })
 
 /**
+ * Deja todo en reposo al acabar cada prueba, en este orden: desmontar (ya no se programan
+ * guardados), clear() de cada QueryClient de la prueba (destruye sus consultas y cancela sus
+ * reintentos), esperar a que no haya sincronización en curso y escribir ya los guardados
+ * programados de la copia del teléfono.
+ */
+async function dejarEnReposo() {
+  cleanup()
+  for (const qc of clientes) qc.clear()
+  await waitFor(() => expect(useColaStore.getState().sincronizando).toBe(false))
+  await vaciarGuardados()
+}
+
+/**
  * Ninguna prueba deja trabajo vivo que llegue a la siguiente (docs/arquitectura/pruebas-estables.md,
  * secciones 3, 4 y 6): consultas en curso, en pausa o reintentando, peticiones al servidor
  * simulado o escrituras de la copia del teléfono. Tras el reposo, se observa una ventana corta
@@ -219,7 +232,7 @@ async function comprobarReposo() {
 }
 
 afterEach(async () => {
-  cleanup()
+  await dejarEnReposo()
   onlineManager.setOnline(true)
   useWorkoutStore.getState().resetWorkout()
   vi.useRealTimers()
