@@ -7,7 +7,8 @@ detalle de rutina alineadas. **No** es el rediseño: se mantiene la estética (m
 verde neón).
 
 **Estado:** aprobado el 12-12-2026 con las decisiones de la sección 7; implementado en la rama
-`fix/visibilidad-movil`.
+`fix/visibilidad-movil` (PR #8). Segunda ronda, con capturas reales del iPhone (iOS 27.2.1):
+sección 10, rama `fix/visibilidad-movil-2`.
 
 ---
 
@@ -373,8 +374,10 @@ hexadecimal en estilos en línea y SVG):
   «Inicio:», ilustración de gráfico vacío en Cuerpo, signo «×» entre kg y reps, y el relleno
   de las barras de métodos no elegidos en Cuerpo (en línea).
 - `tenue` (2): `border-…/40` y `border-t-…` del spinner de Perfil.
-- Texto deliberadamente sutil que se queda en el grupo de texto: «toca el cuerpo para ver
-  medidas» (Cuerpo) conserva su `opacity-50`.
+- ~~Texto deliberadamente sutil que se queda en el grupo de texto: «toca el cuerpo para ver
+  medidas» (Cuerpo) conserva su `opacity-50`.~~ **Error:** con la opacidad daba 2,16:1. Este
+  recuento solo miró los tokens, no la opacidad que se les aplica encima. Corregido en la
+  sección 10.2, junto con los demás textos apagados con opacidad.
 
 ### 8.2 Cambios respecto a la sección 3
 
@@ -464,3 +467,184 @@ Los pasos detallados están en el PR. Dos cosas condicionan la prueba:
   Vercel y su dominio no está en `ALLOWED_ORIGINS` de Render: sin añadirlo (temporalmente)
   solo se ve la pantalla de acceso. Alternativa: revisarlo en producción después de
   fusionar, cerrando la PWA del todo y abriéndola dos veces para que entre la versión nueva.
+
+## 10. Segunda ronda: capturas reales del iPhone (iOS 27.2.1)
+
+Con el PR #8 en producción, en el iPhone (PWA instalada, iOS 27.2.1) quedaban tres
+problemas. Las capturas reales están fuera del repositorio (`~/DORFIN-capturas/iphone/`, WebP
+de 724×1568; 1 px CSS ≈ 1,84 px de imagen).
+
+### 10.1 Franja borrosa justo debajo de la barra de estado
+
+«Hola,» (Inicio), «CUERPO DE DORFIN» (Cuerpo) y «‹ Volver» (Ejercicio) se veían borrosos,
+todos a la misma altura. Lo que estaba más abajo se veía nítido.
+
+**Causa: la dibuja iOS, no la web.** No se puede quitar ni tapar desde HTML o CSS.
+
+Evidencia:
+
+1. **La prueba decisiva, en el iPhone:** con *Ajustes › Accesibilidad › Pantalla y tamaño de
+   texto › Reducir transparencia* la franja desaparece. Ese ajuste no cambia nada del CSS
+   de la app.
+2. **Nitidez medida por filas en las capturas** (gradiente horizontal máximo / rango de
+   luminancia, en bandas de 6 px de imagen):
+
+   | Zona (px CSS) | Contenido | Nitidez |
+   |---|---|---|
+   | ≈ 33 | hora de la barra de estado (iOS) | 0,75 |
+   | ≈ 55–80 | «Hola,», «CUERPO DE DORFIN», «‹ Volver» | **0,26–0,45** |
+   | ≈ 85 | «Composición corporal estimada» (10 px de letra) | 0,83 |
+   | 85–108 | nombre del usuario (título de Inicio) | 0,73–0,80 |
+
+   La franja empieza en la zona segura (59 px) y termina en **≈ 81 px**, unos 22 px por
+   debajo. Un texto de 10 px a 85 px sale nítido, así que no depende del tamaño de letra sino
+   de la altura.
+3. **Código:** no hay nada que difumine esa zona. `backdrop-blur` solo en el velo de
+   `ConsentModal` y la etiqueta de zona del cuerpo; `filter` solo en el `drop-shadow` de la
+   imagen del cuerpo; ni `mask` ni `text-shadow`; el degradado de la cabecera de Cuerpo es un
+   fondo detrás del texto; la transición de página (`App.tsx`) acaba en `opacity: 1` y
+   `transform: none` a los 200 ms.
+4. **WebKit real** (WebKit 27.2 de la imagen oficial `mcr.microsoft.com/playwright:v1.66.0-noble`
+   en Docker): «‹ Volver» y «CUERPO DE DORFIN» salen nítidos. `elementsFromPoint` en esos textos
+   y toda su cadena de ancestros: ningún `filter`, `backdrop-filter`, `mask`, `text-shadow` ni
+   opacidad < 1.
+
+**Por qué no lo mostraron Chromium ni WebKit:** el desenfoque es una capa del sistema que iOS
+pone encima de la vista web en las apps de la pantalla de inicio. No forma parte del motor, así
+que ningún navegador de escritorio la tiene. La emulación de la fase 1 solo reproducía el
+valor de `env(safe-area-inset-*)`. En WebKit de Linux, además, `env(safe-area-inset-top)` vale 0.
+
+**Fuente externa, con su alcance exacto.** El [bug 301994 de WebKit](https://bugs.webkit.org/show_bug.cgi?id=301994)
+(«REGRESSION (iOS 26.1): Status bar remains visible in fullscreen mode in Home Screen Web
+apps») trata de **otra cosa**: la barra de estado visible y opaca en pantalla completa desde
+iOS 26.1. No es un informe del desenfoque. Lo que sí coincide con lo nuestro son **comentarios
+añadidos después**, todos de iOS 27.2 / 27.2.1:
+
+- Comentario 17: una barra «translucent, frosted» sobre la parte superior de una PWA instalada;
+  con «Reducir transparencia» desaparece, pero el contenido de arriba queda recortado.
+- Comentario 19: «A blurry bar on full screen PWA launched from the Home Screen».
+- Comentario 20 (iOS 27.2.1, PWA mínima con `viewport-fit=cover` y `black-translucent`, sin
+  filtros ni elementos fijos): «a dark blur extending below the system status bar into the
+  page». El propio autor pregunta si debería ir en un bug aparte.
+- Comentario 21: lo mismo en otra PWA instalada; en Safari a pantalla completa no pasa.
+
+Son informes de terceros sin respuesta de Apple. La causa de DORFIN la confirman los puntos 1
+a 4, no ese bug.
+
+**Corrección (implementada).** Como no se puede quitar, que ningún texto quede debajo y que lo
+que iOS difumine sea un color liso:
+
+- `index.css`: `--holgura-barra-estado: min(env(safe-area-inset-top), 1.5rem)` y
+  `--alto-zona-superior: calc(env(safe-area-inset-top) + var(--holgura-barra-estado))`. Sin
+  zona segura (navegador, Android) la holgura es 0 y nada cambia.
+- `FondoBarraEstado` mide `--alto-zona-superior` (antes, solo la zona segura) con el color de
+  fondo opaco.
+- `.pt-cabecera`, `.pt-cabecera-compacta` y `BarraAvisos` empiezan por debajo de
+  `--alto-zona-superior`.
+
+Medido con Chromium y zona segura de 59/34 px (iPhone 15 Pro): banda opaca 0–83 px (la franja
+acaba en ≈ 81); «Hola,» y «‹ Volver» empiezan en 96 px (antes 71). En el iPhone SE (zona
+segura 20 px) la holgura es 20 px. No hay capturas del SE con iOS 27, así que no sé si allí
+también aparece la franja; si no aparece, se pierden 20 px sin necesidad.
+
+**Riesgo:** si una versión futura de iOS agranda la franja más allá de 24 px, volvería a verse
+algo. Basta con subir el `1.5rem`; la prueba usa el fin medido (81 px) como límite.
+
+### 10.2 Textos apagados con opacidad
+
+La revisión de grises (8.1) contó tokens, pero no la **opacidad** aplicada encima. Recorridas
+todas las `opacity-NN`, los colores con alfa y los grises fuera de los tokens, suspendían AA:
+
+| Texto | Archivo | Antes | Ahora |
+|---|---|---|---|
+| «toca el cuerpo para ver medidas» (faint al 50 %, 10 px) | `CuerpoDorfinPage.tsx` | 2,16:1 | 5,23:1 (faint, 11 px) |
+| Plan de aproximación, series siguientes (al 60 %): etiqueta / % | `EjercicioPage.tsx` | 3,26 / 2,53 | 6,76 / 4,76 |
+| Plan de aproximación, series hechas (al 40 %) | `EjercicioPage.tsx` | 2,15 / 1,81 | 4,76 (faint, tachado y con check) |
+| Tarjeta de descanso (al 70 %): «Día N» | `RutinasPage.tsx` | 3,91 | 6,76 |
+| «✓ Registrar descanso de hoy» (`text-dorfin-bg` sobre tarjeta oscura) | `RutinasPage.tsx` | ≈ 1,05 | 13,84 (text sobre surface, borde morado) |
+| Etiqueta de zona del cuerpo (al 70 %): morado / azul / rosa | `CuerpoDorfinPage.tsx` | 3,77 / 3,98 / 3,85 | ≥ 6,31 |
+
+Quedan con opacidad, a propósito: botones desactivados (`disabled:opacity-*`, la semana
+bloqueada de Ciclo, la semana base de Perfil), las acciones no disponibles sin conexión
+(`sinConexion ? 'opacity-50'`) e imágenes. WCAG 1.4.3 no exige contraste a componentes
+inactivos. Pasan sin cambios: `green/70` en Ciclo (6,42), `yellow-300/90`, los textos SVG
+`faint` y el nombre de la tarjeta de descanso.
+
+En el plan de aproximación la serie actual va recuadrada en naranja; las hechas, con check,
+tachadas y con «Hecha:» para lectores de pantalla; las siguientes, con sus colores normales.
+
+### 10.3 Avisos abajo
+
+Arriba, el aviso tapaba «‹ Volver» y el título mientras estaba visible, y su sombra oscurecía
+el título (la mitad inferior de «DOMINADAS» en la captura). Además caía en la franja de 10.1.
+
+**Corrección (implementada).** `Avisos` pasa a `bottom-center`, con el contenedor a
+`calc(5rem + env(safe-area-inset-bottom) + var(--alto-temporizador, 0px) + 8px)` del borde
+inferior. El temporizador de descanso (extraído a `TemporizadorDescanso.tsx`) publica su alto
+en `--alto-temporizador`, como `BarraAvisos` publica el suyo, y lo devuelve a 0 al cerrarse.
+
+Medido (iPhone 15 Pro, Chromium): aviso 602–648 px, temporizador 656–738 px, barra inferior
+desde 744 px. Sin temporizador, el aviso queda ≈ 14 px por encima de la barra inferior.
+
+Alternativa descartada: dejarlo arriba, por debajo de la cabecera. Taparía contenido distinto
+en cada pantalla y necesitaría una posición por página.
+
+### 10.4 Alternativa evaluada (no implementada): `black` en vez de `black-translucent`
+
+`apple-mobile-web-app-status-bar-style` admite `default`, `black` y `black-translucent`.
+
+- **¿Quitaría el desenfoque?** Probablemente lo reduciría, pero **no está comprobado**. Con
+  `black` iOS reserva la barra de estado: la web empieza debajo y `env(safe-area-inset-top)`
+  vale 0. Todos los informes de la franja usan `black-translucent` + `viewport-fit=cover`, y
+  nadie ha probado `black`. Los comentarios 17 y 21 del bug 301994 indican que la zona del
+  sistema es más alta que la zona segura: con «Reducir transparencia» se vuelve opaca y
+  **recorta** la parte superior de la app. Si con `black` la franja sigue bajando ~22 px, taparía
+  igualmente el principio del contenido.
+- **Color de la barra:** negro puro (#000000) con texto blanco, no el morado de la app
+  (#0F0B1E): se vería una franja negra distinta del fondo. `default` la pinta clara, peor
+  con este tema.
+- **App ya instalada:** iOS toma esa meta al añadir la app a la pantalla de inicio. En la
+  práctica, para que el cambio se aplique hay que **borrar el icono y volver a añadirla**.
+  Apple no lo documenta; se puede comprobar sin riesgo instalando una vista previa de Vercel
+  como app aparte (la pantalla de acceso basta, no necesita la API).
+- **Datos que se pierden al reinstalar:** el almacenamiento de una app de la pantalla de inicio
+  es suyo, separado del de Safari, y se borra con el icono. En el servidor no se pierde nada
+  (rutinas, series sincronizadas, mesociclos). En el teléfono:
+  - `dorfin-grasa-u{id}-historial` y `dorfin-grasa-u{id}`: **historial de grasa corporal y
+    últimas medidas.** Solo viven en el teléfono (ver «Pendientes conocidos» en `CLAUDE.md`):
+    se perderían **para siempre**.
+  - IndexedDB `series_pendientes`: series aún sin sincronizar. Se perderían si no se
+    sincronizan antes.
+  - `dorfin-auth` y `dorfin-consent`: habría que iniciar sesión y aceptar los términos otra vez.
+  - `dorfin-completados-u…` (ejercicios marcados hoy) y `dorfin-ciclo-completado-u…`.
+  - IndexedDB `cache_consultas`: se reconstruye sola al abrir con red.
+
+**Recomendación: mantener `black-translucent` con la holgura de 10.1.** `black` no está
+comprobado que resuelva la franja, pinta la barra de un negro distinto del fondo y obliga a
+reinstalar, con lo que se perdería el historial de grasa corporal. Solo merecería probarse (en
+una vista previa instalada aparte) si una versión futura de iOS hace que la holgura no baste;
+y antes de cambiarlo en producción habría que llevar el historial de grasa al backend.
+
+### 10.5 Pruebas
+
+Todas fallan con `main` y pasan con la rama:
+
+| Prueba | Qué comprueba |
+|---|---|
+| `visibilidad-movil.test.tsx` §6 | Evalúa las expresiones de `index.css` con zona segura 59 px: las cabeceras empiezan en ≥ 85 px (fin medido de la franja + 4) y la banda opaca cubre ≥ 81 px; sin zona segura, todo queda como antes (0, 56 y 48 px). La barra de avisos empieza bajo la banda. |
+| `visibilidad-movil.test.tsx` §2 | La banda usa `--alto-zona-superior`. |
+| `textos-legibles.test.tsx` | Ninguna `opacity-NN` en páginas y componentes salvo estados desactivados o no disponibles e imágenes; «toca el cuerpo…» en faint a ≥ 11 px; etiquetas de zona ≥ 4,5:1; aproximación con check y tachado; en Rutinas, el botón de descanso con texto claro sobre `surface` y la tarjeta sin opacidad. |
+| `visibilidad-movil.test.tsx` §3 | Avisos anclados abajo; con 34 px de zona inferior y un temporizador de 82 px, el aviso queda por encima de los dos; el temporizador publica su alto y lo devuelve a 0. |
+
+### 10.6 Cómo comprobarlo en el iPhone
+
+Tras fusionar y desplegar, cierra DORFIN del todo y ábrela dos veces para que entre la versión
+nueva (no hace falta reinstalar: no cambia ninguna meta). Con «Reducir transparencia»
+**desactivado**:
+
+1. Inicio, Cuerpo y Ejercicio: «Hola,», «CUERPO DE DORFIN» y «‹ Volver» nítidos. Arriba se
+   verá una banda lisa del color del fondo, algo más alta que antes.
+2. Cuerpo: «toca el cuerpo para ver medidas» legible.
+3. Ejercicio: al registrar una serie, el aviso sale abajo, encima del temporizador, sin tapar
+   «‹ Volver» ni el título.
+4. Rutinas: «✓ Registrar descanso de hoy» legible en la tarjeta de descanso.
