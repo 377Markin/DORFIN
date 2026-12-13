@@ -193,7 +193,7 @@ Rama `fix/zona-horaria`, un commit por tema. Sin cambios de esquema ni de datos.
 | Cabecera en el cliente | `src/lib/api/client.ts` | `zona-horaria.test.tsx` §1 y §1b |
 | Fecha de la grasa corporal | `src/lib/hooks/index.ts` (`fechaLocal()`) | `zona-horaria.test.tsx` §2 |
 
-Backend: 47 pruebas (antes 25). Frontend: 129 en esta rama antes de unir `main` (antes 125).
+Backend: 47 pruebas (antes 25). Frontend: 141 tras unir `main` (antes 137).
 
 ### 9.1 CORS y orden de despliegue
 
