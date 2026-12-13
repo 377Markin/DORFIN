@@ -51,12 +51,9 @@ checkEmail: async (email: string): Promise<{ exists: boolean }> => {
   return data
 },
 
-uploadFoto: async (file: File): Promise<{ foto_url: string }> => {
-  const formData = new FormData()
-  formData.append('file', file)
-  const { data } = await apiClient.post('/auth/me/foto', formData, {
-    headers: { 'Content-Type': 'multipart/form-data' }
-  })
+/** Foto ya recortada por el teléfono (src/lib/fotoPerfil.ts): data URL JPEG ≤ 150 KB. */
+subirFoto: async (foto: string): Promise<{ foto_url: string }> => {
+  const { data } = await apiClient.put('/auth/me/foto', { foto })
   return data
 },
 }

@@ -18,6 +18,7 @@ import { useMesocicloActivo } from '@/lib/hooks'
 import { mesociclosApi } from '@/lib/api'
 import type { PersonalRecord } from '@/types'
 import { COLORES } from '@/lib/colores'
+import { fotoVisible, prepararFoto } from '@/lib/fotoPerfil'
 
 const METAS = [
   'Hipertrofia', 'Definición', 'Fuerza', 'Powerlifting',
@@ -509,6 +510,7 @@ export default function PerfilPage() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [selectedMeta, setSelectedMeta] = useState(user?.meta ?? '')
   const [selectedPR, setSelectedPR] = useState<PersonalRecord | null>(null)
+  const [subiendoFoto, setSubiendoFoto] = useState(false)
 
   const qc = useQueryClient()
   const { data: mesoActivo } = useMesocicloActivo()
@@ -558,26 +560,42 @@ export default function PerfilPage() {
         <div className="flex items-start gap-4 mb-6">
           <div className="relative">
             <div className="w-20 h-20 rounded-full bg-dorfin-surface border-2 border-dorfin-purple overflow-hidden flex items-center justify-center">
-              {user?.foto_url
-                ? <img src={user.foto_url} alt="foto" className="w-full h-full object-cover" />
+              {fotoVisible(user?.foto_url)
+                ? <img src={fotoVisible(user?.foto_url)!} alt="foto" className="w-full h-full object-cover" />
                 : <UserIcon size={36} className="text-dorfin-muted" />
               }
             </div>
-            <label className="absolute bottom-0 right-0 w-6 h-6 rounded-full bg-dorfin-green border-2 border-dorfin-bg flex items-center justify-center cursor-pointer">
+            <label className={`absolute bottom-0 right-0 w-6 h-6 rounded-full bg-dorfin-green border-2 border-dorfin-bg flex items-center justify-center cursor-pointer ${subiendoFoto ? 'animate-pulse' : ''}`}>
               <span className="text-dorfin-bg text-[10px] font-bold">✎</span>
               <input
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
+                aria-label="Cambiar foto de perfil"
                 className="sr-only"
+                disabled={subiendoFoto}
                 onChange={async (e) => {
-                  const file = e.target.files?.[0]
+                  const input = e.currentTarget
+                  const file = input.files?.[0]
+                  // Vaciar el input: si no, elegir el mismo archivo otra vez no avisa.
+                  input.value = ''
                   if (!file) return
+                  if (sinConexion) { conRed(() => undefined)(); return }
+                  setSubiendoFoto(true)
                   try {
-                    const result = await authApi.uploadFoto(file)
+                    let foto: string
+                    try {
+                      foto = await prepararFoto(file)
+                    } catch {
+                      toast.error('No se pudo leer esa imagen')
+                      return
+                    }
+                    const result = await authApi.subirFoto(foto)
                     updateUser({ foto_url: result.foto_url })
                     toast.success('Foto actualizada')
                   } catch {
                     toast.error('Error al subir la foto')
+                  } finally {
+                    setSubiendoFoto(false)
                   }
                 }}
               />
