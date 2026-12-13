@@ -9,9 +9,10 @@ import { routinesApi, rutinaEjerciciosApi, cicloApi } from '@/lib/api'
 import { Skeleton, EmptyState } from '@/components/shared'
 import type { RutinaEjercicio } from '@/lib/api'
 import { useAuthStore } from '@/lib/stores/authStore'
-import { useSinConexion, exigirConexion, navegadorSinRed, MENSAJE_SIN_CONEXION } from '@/lib/red'
+import { useSinConexion, exigirConexion, sinConexionAhora, avisarSinConexion } from '@/lib/red'
 import { useVistaCiclo } from '@/lib/hooks'
-import { fechaLocal, quitarCompletado, registrarCompletado } from '@/lib/sync'
+import { db, fechaLocal, quitarCompletado, registrarCompletado } from '@/lib/sync'
+import { confirmar } from '@/lib/confirmacion'
 import { invalidarPrecarga } from '@/lib/precarga'
 import { confirmarBorrarEjercicio } from '@/lib/borrado'
 import { claveMarcas, etiquetaDia, leerMarcas } from '@/lib/ciclo'
@@ -143,7 +144,15 @@ export default function RutinaDetailPage() {
         return next
       })
     },
+    onError: () => { toast.error('No se pudo quitar el ejercicio') },
   })
+
+  // El aviso no congela la app como window.confirm: la red puede caerse mientras se lee.
+  async function quitarEjercicio(ej: RutinaEjercicio) {
+    if (!(await confirmarBorrarEjercicio(ej.nombre))) return
+    if (sinConexionAhora()) { avisarSinConexion(); return }
+    deleteMutation.mutate(ej.id)
+  }
 
   function handleNombreChange(val: string) {
     setNombre(val)
@@ -217,18 +226,30 @@ export default function RutinaDetailPage() {
   // en la cola se quita también sin red; lo ya subido exige conexión (decisión B).
   async function desmarcarDia() {
     if (!enVuelta || !rutinaHecha || !enVuelta.id_cliente) return
-    if (!window.confirm(`¿Desmarcar «${enVuelta.nombre}»? Volverá a estar pendiente en esta vuelta.`)) return
-    if (enVuelta.pendienteDeSubir) {
-      await quitarCompletado(enVuelta.id_cliente)
+    const idCliente = enVuelta.id_cliente
+    const pendienteAntes = enVuelta.pendienteDeSubir
+    const confirmado = await confirmar({
+      titulo: 'DESMARCAR DÍA',
+      texto: `¿Desmarcar «${enVuelta.nombre}»? Volverá a estar pendiente en esta vuelta.`,
+      accion: 'Desmarcar día',
+      tono: 'peligro',
+    })
+    if (!confirmado) return
+    // Con el aviso abierto la app sigue viva: la cola pudo subirlo y la red pudo cambiar
+    // (docs/arquitectura/dialogos-confirmacion.md, 4.2). Se mira otra vez, no lo de antes.
+    // Si IndexedDB no responde, se usa lo que se sabía al abrir el aviso.
+    const sigueEnCola = await db.completados_pendientes.get(idCliente).then(Boolean, () => pendienteAntes)
+    if (sigueEnCola) {
+      await quitarCompletado(idCliente)
       limpiarMarcas()
       return
     }
-    if (sinConexion || navegadorSinRed()) {
-      toast(MENSAJE_SIN_CONEXION, { icon: '📵', id: 'sin-conexion' })
+    if (sinConexionAhora()) {
+      avisarSinConexion()
       return
     }
     try {
-      await cicloApi.desmarcar(enVuelta.id_cliente)
+      await cicloApi.desmarcar(idCliente)
       limpiarMarcas()
     } catch {
       toast.error('No se pudo desmarcar el día')
@@ -246,7 +267,13 @@ export default function RutinaDetailPage() {
     const aviso = faltan.length
       ? `Esto cierra la vuelta ${vista.numero} y empieza la siguiente con «${routine.nombre}». Quedarán sin hacer: ${faltan.join(', ')}.`
       : `Esto empieza la vuelta siguiente con «${routine.nombre}».`
-    if (!window.confirm(`¿Completar «${routine.nombre}» otra vez hoy? ${aviso}`)) return
+    const confirmado = await confirmar({
+      titulo: 'REPETIR HOY',
+      texto: `¿Completar «${routine.nombre}» otra vez hoy? ${aviso}`,
+      accion: 'Repetir hoy',
+      tono: 'normal',
+    })
+    if (!confirmado) return
     try {
       await registrarCompletado(routine)
     } catch {
@@ -350,7 +377,7 @@ export default function RutinaDetailPage() {
                     </p>
                   </button>
 
-                  <button onClick={conRed(() => { if (confirmarBorrarEjercicio(ej.nombre)) deleteMutation.mutate(ej.id) })} aria-label="Borrar ejercicio" className={`p-2 rounded-lg hover:bg-dorfin-surface transition-colors ${sinConexion ? 'opacity-40' : ''}`}>
+                  <button onClick={conRed(() => void quitarEjercicio(ej))} aria-label="Borrar ejercicio" className={`p-2 rounded-lg hover:bg-dorfin-surface transition-colors ${sinConexion ? 'opacity-40' : ''}`}>
                     <Trash2 size={15} className="text-dorfin-faint" />
                   </button>
                 </motion.div>

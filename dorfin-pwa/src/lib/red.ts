@@ -42,11 +42,24 @@ export function useSinConexion(): boolean {
 export const MENSAJE_SIN_CONEXION =
   'Necesitas conexión para crear o editar. Puedes seguir entrenando: tus series se guardan en el teléfono.'
 
+export function avisarSinConexion() {
+  toast(MENSAJE_SIN_CONEXION, { icon: '📵', id: 'sin-conexion' })
+}
+
+/**
+ * Lo mismo que useSinConexion (más navigator.onLine), leído en este momento y fuera de React:
+ * para volver a comprobar después de un await, p. ej. tras confirmar un aviso
+ * (docs/arquitectura/dialogos-confirmacion.md, 4.2).
+ */
+export function sinConexionAhora(): boolean {
+  return !onlineManager.isOnline() || useRedStore.getState().sinRespuesta || navegadorSinRed()
+}
+
 /** Envuelve una acción que necesita el servidor: sin conexión, avisa y no hace nada. */
 export function exigirConexion<A extends unknown[]>(sinConexion: boolean, accion: (...args: A) => void) {
   return (...args: A) => {
     if (sinConexion) {
-      toast(MENSAJE_SIN_CONEXION, { icon: '📵', id: 'sin-conexion' })
+      avisarSinConexion()
       return
     }
     accion(...args)

@@ -15,8 +15,9 @@ import { useAuthStore } from '@/lib/stores/authStore'
 import { invalidarPrecarga } from '@/lib/precarga'
 import {
   alSincronizar, descartar, estadoDeSerie, iniciarSincronizador, refrescarCola, reintentar, useColaStore,
-  type EstadoSerie,
+  type CompletadoPendiente, type EstadoSerie, type SeriePendiente,
 } from '@/lib/sync'
+import { confirmar } from '@/lib/confirmacion'
 
 /** Lo que se envía tarde (más de AVISO_MS después de completarla) se anuncia al confirmarse. */
 export const AVISO_MS = 2000
@@ -48,6 +49,36 @@ export function SincronizadorSeries() {
   useEffect(() => iniciarSincronizador(), [usuarioId])
 
   return null
+}
+
+// Descartar lo rechazado de la cola, con el aviso propio (docs/arquitectura/dialogos-confirmacion.md).
+async function descartarConAviso(idCliente: string) {
+  try {
+    await descartar(idCliente)
+  } catch {
+    toast.error('No se pudo descartar')
+  }
+}
+
+async function descartarSerie(p: SeriePendiente) {
+  const { anotaciones, repeticiones, rir, fecha } = p.cuerpo
+  const confirmado = await confirmar({
+    titulo: 'DESCARTAR SERIE',
+    texto: `¿Descartar esta serie de ${p.nombre} (${anotaciones} kg × ${repeticiones} · RIR ${rir} · ${fecha})? No se podrá recuperar.`,
+    accion: 'Descartar serie',
+    tono: 'peligro',
+  })
+  if (confirmado) await descartarConAviso(p.id_cliente)
+}
+
+async function descartarDia(c: CompletadoPendiente) {
+  const confirmado = await confirmar({
+    titulo: 'DESCARTAR DÍA',
+    texto: `¿Descartar «${c.nombre}» del ${c.fecha}? No se podrá recuperar.`,
+    accion: 'Descartar día',
+    tono: 'peligro',
+  })
+  if (confirmado) await descartarConAviso(c.id_cliente)
 }
 
 export function IndicadorPendientes() {
@@ -110,9 +141,7 @@ export function IndicadorPendientes() {
                     <button className="text-dorfin-green" onClick={() => void reintentar(p.id_cliente)}>Reintentar</button>
                     <button
                       className="text-red-300"
-                      onClick={() => {
-                        if (window.confirm(`¿Descartar esta serie de ${p.nombre}? No se podrá recuperar.`)) void descartar(p.id_cliente)
-                      }}
+                      onClick={() => void descartarSerie(p)}
                     >Descartar</button>
                   </div>
                 )}
@@ -130,9 +159,7 @@ export function IndicadorPendientes() {
                 {c.estado === 'rechazada' && (
                   <button
                     className="text-red-300 shrink-0"
-                    onClick={() => {
-                      if (window.confirm(`¿Descartar «${c.nombre}» del ${c.fecha}? No se podrá recuperar.`)) void descartar(c.id_cliente)
-                    }}
+                    onClick={() => void descartarDia(c)}
                   >Descartar</button>
                 )}
               </li>

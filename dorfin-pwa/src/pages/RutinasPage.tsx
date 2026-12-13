@@ -12,7 +12,7 @@ import { registrarCompletado } from '@/lib/sync'
 import { EmptyState, Skeleton, PageHeader } from '@/components/shared'
 import { NotaSinSincronizar } from '@/components/shared/SeriesPendientes'
 import { useQueryClient } from '@tanstack/react-query'
-import { useSinConexion, exigirConexion } from '@/lib/red'
+import { useSinConexion, exigirConexion, sinConexionAhora, avisarSinConexion } from '@/lib/red'
 import { confirmarBorrarRutina } from '@/lib/borrado'
 import { etiquetaDia, type VistaCiclo } from '@/lib/ciclo'
 
@@ -243,6 +243,12 @@ export default function RutinasPage() {
 
   const createMutation = useCreateRoutine()
   const deleteMutation = useDeleteRoutine()
+  // El aviso no congela la app como window.confirm: la red puede caerse mientras se lee.
+  const borrarRutina = async (routine: Routine) => {
+    if (!(await confirmarBorrarRutina(routine.nombre))) return
+    if (sinConexionAhora()) { avisarSinConexion(); return }
+    deleteMutation.mutate(routine.id)
+  }
   // Descanso: por la cola, también sin red; disponible todos los días (regla 6).
   const registrarDescanso = async (routine: Routine) => {
     try {
@@ -379,7 +385,7 @@ export default function RutinasPage() {
                     )}
                   </div>
                   <button
-                    onClick={(e) => { e.stopPropagation(); conRed(() => { if (confirmarBorrarRutina(routine.nombre)) deleteMutation.mutate(routine.id) })() }}
+                    onClick={(e) => { e.stopPropagation(); conRed(() => void borrarRutina(routine))() }}
                     aria-label="Borrar rutina"
                     className={`p-2 rounded-lg transition-colors ${isFirst ? 'hover:bg-black/10' : 'hover:bg-dorfin-surface'} ${sinConexion ? 'opacity-40' : ''}`}
                   >

@@ -192,6 +192,7 @@ export function useDeleteRoutine() {
       invalidarPrecarga(qc)
       toast.success('Rutina eliminada')
     },
+    onError: () => { toast.error('No se pudo borrar la rutina') },
   })
 }
 

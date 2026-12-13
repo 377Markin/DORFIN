@@ -88,4 +88,9 @@
   .pb-nav { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
   .pb-nav-alto { padding-bottom: calc(7rem + env(safe-area-inset-bottom)); }
   .safe-area-pb { padding-bottom: env(safe-area-inset-bottom); }
+  /* Hoja del aviso de confirmación (docs/arquitectura/dialogos-confirmacion.md, 2.1): los
+     botones por encima del indicador de inicio y la hoja por debajo de la franja que iOS 27
+     difumina bajo la barra de estado. */
+  .pb-hoja { padding-bottom: calc(1.5rem + env(safe-area-inset-bottom)); }
+  .max-h-hoja { max-height: calc(100dvh - var(--alto-zona-superior) - 1rem); }
 }

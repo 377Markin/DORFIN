@@ -5,6 +5,7 @@ import { useStats, useLogout, cerrarSesionLocal } from '@/lib/hooks'
 import { useColaStore } from '@/lib/sync'
 import { NotaSinSincronizar } from '@/components/shared/SeriesPendientes'
 import { useSinConexion, exigirConexion } from '@/lib/red'
+import { confirmar } from '@/lib/confirmacion'
 import { useAuthStore } from '@/lib/stores/authStore'
 import { Skeleton } from '@/components/shared'
 import { useMutation, useQueryClient, useQuery } from '@tanstack/react-query'
@@ -502,10 +503,14 @@ export default function PerfilPage() {
   const sinConexion = useSinConexion()
   const conRed = <A extends unknown[]>(f: (...a: A) => void) => exigirConexion(sinConexion, f)
   const enCola = useColaStore((s) => s.pendientes.length)
-  const cerrarSesion = () => {
-    if (enCola > 0 && !window.confirm(
-      `Tienes ${enCola} ${enCola === 1 ? 'serie' : 'series'} sin sincronizar. Se enviarán cuando vuelvas a entrar. ¿Cerrar sesión?`,
-    )) return
+  // No es destructivo (la cola se conserva en el teléfono): botón verde.
+  const cerrarSesion = async () => {
+    if (enCola > 0 && !(await confirmar({
+      titulo: 'CERRAR SESIÓN',
+      texto: `Tienes ${enCola} ${enCola === 1 ? 'serie' : 'series'} sin sincronizar. Se enviarán cuando vuelvas a entrar. ¿Cerrar sesión?`,
+      accion: 'Cerrar sesión',
+      tono: 'normal',
+    }))) return
     logout.mutate()
   }
   const navigate = useNavigate()
@@ -696,7 +701,7 @@ export default function PerfilPage() {
         ) : null}
 
         <button
-          onClick={cerrarSesion}
+          onClick={() => void cerrarSesion()}
           disabled={logout.isPending}
           className="btn-ghost w-full flex items-center justify-center gap-2 text-red-400 hover:text-red-300 hover:bg-red-400/5 border border-red-400/20 rounded-2xl py-4"
         >
