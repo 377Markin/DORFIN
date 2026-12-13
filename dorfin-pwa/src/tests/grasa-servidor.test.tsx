@@ -18,6 +18,11 @@ import {
   sincronizarGrasa, unirHistorial,
 } from '@/lib/grasaServidor'
 import type { MedicionGrasaApi } from '@/types'
+import { dehydrate, type Query } from '@tanstack/react-query'
+import { db } from '@/lib/db'
+import {
+  CLAVES_PERSISTIDAS, VERSION_CACHE, debePersistir, guardarCombinando, restaurarCache,
+} from '@/lib/cacheConsultas'
 
 const USER = { id: 7, nombre: 'Atleta Prueba', email: 'atleta@example.com', peso: 75 } as never
 const CLAVE = claveHistorialGrasa(7)
@@ -304,5 +309,69 @@ describe('pantallas', () => {
       expect(texto, pagina).toContain('useGrasaSincronizada()')
       expect(texto, pagina).not.toContain('useGrasaCorporal()')
     }
+  })
+})
+
+// ── 4. Lectura sin conexión (cacheConsultas) ─────────────────
+describe('la consulta se guarda en el teléfono para leerla sin conexión', () => {
+  const otroTelefono = () => ({
+    ...aMedicionApi({ ...antigua({ fecha: '2026-11-08', grasa: 17 }), id_cliente: 'otro-telefono-1' })!, id: 1,
+  })
+
+  it("['mediciones-grasa', id] está en la lista de consultas persistidas", () => {
+    expect(CLAVES_PERSISTIDAS.has('mediciones-grasa')).toBe(true)
+    const q = { queryKey: ['mediciones-grasa', 7], state: { status: 'success', data: [], dataUpdatedAt: Date.now() } }
+    expect(debePersistir(q as unknown as Query)).toBe(true)
+  })
+
+  it('se guarda en IndexedDB y, al reabrir sin conexión, el historial incluye las del servidor', async () => {
+    await db.cache_consultas.clear()
+    servidor = [otroTelefono()]
+
+    // Con red: sincroniza y se guarda la copia, como hace ProveedorConsultas.
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const conRed = renderHook(() => useGrasaSincronizada(), {
+      wrapper: ({ children }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
+    })
+    await waitFor(() => expect(conRed.result.current.getHistorial()).toHaveLength(1))
+    conRed.unmount()
+    await guardarCombinando(7, {
+      timestamp: Date.now(), buster: String(VERSION_CACHE),
+      clientState: dehydrate(qc, { shouldDehydrateQuery: debePersistir }),
+    })
+
+    // Se reabre en modo avión con un teléfono cuyo localStorage no tiene esa medición.
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true })
+    onlineManager.setOnline(false)
+    peticiones = []
+    const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    expect(await restaurarCache(qc2, 7)).toBe('restaurada')
+    const sinRed = renderHook(() => useGrasaSincronizada(), {
+      wrapper: ({ children }) => <QueryClientProvider client={qc2}>{children}</QueryClientProvider>,
+    })
+
+    expect(sinRed.result.current.getHistorial().map((h) => h.id_cliente)).toEqual(['otro-telefono-1'])
+    expect(peticiones).toHaveLength(0)
+  })
+
+  it('un 404 después de una sincronización buena no borra ni envejece la copia, y no se reintenta', async () => {
+    servidor = [otroTelefono()]
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { result } = renderHook(() => useGrasaSincronizada(), {
+      wrapper: ({ children }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
+    })
+    await waitFor(() => expect(result.current.getHistorial()).toHaveLength(1))
+    const antes = qc.getQueryState(['mediciones-grasa', 7])!.dataUpdatedAt
+
+    respuestaGet = 404
+    peticiones = []
+    await act(() => qc.refetchQueries({ queryKey: ['mediciones-grasa', 7] }))
+    await new Promise((r) => setTimeout(r, 50))
+
+    const estado = qc.getQueryState(['mediciones-grasa', 7])!
+    expect(estado.data).toEqual(servidor)
+    expect(estado.dataUpdatedAt).toBe(antes)
+    expect(peticiones.filter((p) => p.metodo === 'GET')).toHaveLength(1)
+    expect(result.current.getHistorial()).toHaveLength(1)
   })
 })
