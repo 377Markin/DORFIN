@@ -168,12 +168,8 @@ def delete_routine(
     if not routine:
         raise HTTPException(status_code=404, detail="Rutina no encontrada")
 
-    # Borrar logs de todos los ejercicios de esta rutina
-    ejercicios = db.query(RutinaEjercicio).filter(RutinaEjercicio.rutina_id == routine_id).all()
-    for ej in ejercicios:
-        db.query(TrainingLog).filter(TrainingLog.ejercicio_id == ej.id).delete()
-
-    # Borrar los ejercicios de la rutina
+    # Se borran los ejercicios de la rutina, pero NO sus registros: conservan nombre_ejercicio
+    # y el historial por nombre los sigue encontrando (docs/arquitectura/perfil.md, 1.1).
     db.query(RutinaEjercicio).filter(RutinaEjercicio.rutina_id == routine_id).delete()
 
     db.delete(routine)
