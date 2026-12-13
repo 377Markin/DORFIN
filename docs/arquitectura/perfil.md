@@ -235,3 +235,27 @@ Aprobado, en tres PR y en este orden:
 
 La limpieza de rutas `/static/…` en Neon (2.3) no se ha decidido; la PWA las tratará como
 «sin foto» de todos modos.
+
+## 7. PR 1 implementado (rama `fix/historial-perfil`)
+
+- `DELETE /rutinas/{id}/ejercicios/{id}` y `DELETE /rutinas/{id}` ya no tocan `training_logs`.
+- `GET /training-logs/ejercicio/nombre/{nombre}/historial` devuelve los registros por id (de
+  los ejercicios que existen con ese nombre) **o** por `lower(trim(nombre_ejercicio))`, nunca
+  los de descanso (`ejercicio_id = 0`). «La última vez» y el peso sugerido de `EjercicioPage`
+  salen de ese endpoint, así que funcionan sin cambios en la PWA.
+- `GET /rutinas/precarga` aplica la misma regla en la misma consulta (dos `row_number`, por id y
+  por nombre guardado): sigue con un número fijo de consultas (≤ 6, lo comprueba su prueba).
+- Los récords de `/stats` ya agrupaban por el nombre del registro: vuelven a verse en cuanto
+  los registros dejan de borrarse.
+- Papeleras: `window.confirm` con el nombre, qué se borra y «El historial de tus series se
+  conserva» (`src/lib/borrado.ts`).
+
+Límites que quedan (anteriores a este cambio, no corregidos):
+
+- Lo ya borrado en Neon no vuelve (ver 1.1).
+- `ejercicio_id` no distingue ejercicio de rutina y de catálogo: si un ejercicio del catálogo
+  tiene el mismo id que uno de rutina borrado y el nombre buscado es el del catálogo, el
+  historial por id incluye las series del borrado. Ya pasaba antes con ejercicios vivos.
+- SQLite (solo pruebas) reutiliza el id más alto tras borrarlo; PostgreSQL no. Las pruebas
+  evitan depender de ello.
+- PostgreSQL `lower` trata bien las mayúsculas acentuadas; SQLite solo las ASCII.
