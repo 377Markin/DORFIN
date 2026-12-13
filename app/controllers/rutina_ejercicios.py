@@ -7,7 +7,6 @@ from app.models.rutina_ejercicio import RutinaEjercicio
 from app.models.routine import Routine
 from app.utils.deps import get_db, get_current_user
 from app.models.user import User
-from app.models.traininglog import TrainingLog
 
 router = APIRouter(prefix="/rutinas/{rutina_id}/ejercicios", tags=["Rutina Ejercicios"])
 
@@ -82,8 +81,8 @@ def delete_ejercicio(
     if not ejercicio:
         raise HTTPException(status_code=404, detail="Ejercicio no encontrado")
 
-    # Borrar logs asociados a este ejercicio antes de borrarlo
-    db.query(TrainingLog).filter(TrainingLog.ejercicio_id == ejercicio_id).delete()
+    # Los registros NO se borran: conservan nombre_ejercicio y el historial por nombre los sigue
+    # encontrando (docs/arquitectura/perfil.md, 1.1).
     db.delete(ejercicio)
 
     # Si no quedan ejercicios, resetear completado_fecha de la rutina

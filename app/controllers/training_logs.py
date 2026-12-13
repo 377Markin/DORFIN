@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError
 from datetime import datetime, date, timedelta
 from typing import List
@@ -346,6 +346,18 @@ def clave_nombre(nombre: str) -> str:
     return nombre.lower().strip()
 
 
+def nombre_registro():
+    """clave_nombre del nombre guardado en el propio registro, en SQL."""
+    return func.lower(func.trim(TrainingLog.nombre_ejercicio))
+
+
+def por_nombre_guardado(claves):
+    """Registros cuyo nombre guardado es una de las claves, exista o no su ejercicio: el
+    historial sobrevive al borrado (docs/arquitectura/perfil.md, 1.1). Nunca los de descanso
+    (ejercicio_id 0, nombre «Descanso»)."""
+    return and_(TrainingLog.ejercicio_id != 0, nombre_registro().in_(list(claves)))
+
+
 def ids_por_nombre(db: Session, usuario_id: int, claves: 'set[str]') -> 'dict[str, list[int]]':
     """Para cada clave_nombre: ids de los ejercicios de las rutinas del usuario y del catálogo
     con ese nombre (sin distinguir mayúsculas). Dos consultas, sean cuantas sean las claves."""
@@ -373,16 +385,14 @@ def get_historial_por_nombre(
     from urllib.parse import unquote
     nombre_decoded = clave_nombre(unquote(nombre))
     ids = ids_por_nombre(db, current_user.id, {nombre_decoded})[nombre_decoded]
-
-    if not ids:
-        return {"ejercicio_nombre": nombre, "logs": []}
+    # Por id (ejercicios que existen con ese nombre) o por el nombre guardado en el registro.
+    del_ejercicio = por_nombre_guardado({nombre_decoded})
+    if ids:
+        del_ejercicio = or_(TrainingLog.ejercicio_id.in_(ids), del_ejercicio)
 
     logs = (
         db.query(TrainingLog)
-        .filter(
-            TrainingLog.usuario_id == current_user.id,
-            TrainingLog.ejercicio_id.in_(ids),
-        )
+        .filter(TrainingLog.usuario_id == current_user.id, del_ejercicio)
         .order_by(TrainingLog.fecha.asc(), TrainingLog.id.asc())
         .all()
     )
