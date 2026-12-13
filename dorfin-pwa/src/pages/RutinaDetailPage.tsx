@@ -144,6 +144,7 @@ export default function RutinaDetailPage() {
         return next
       })
     },
+    onError: () => { toast.error('No se pudo quitar el ejercicio') },
   })
 
   // El aviso no congela la app como window.confirm: la red puede caerse mientras se lee.

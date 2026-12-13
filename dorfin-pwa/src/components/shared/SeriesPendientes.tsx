@@ -52,6 +52,14 @@ export function SincronizadorSeries() {
 }
 
 // Descartar lo rechazado de la cola, con el aviso propio (docs/arquitectura/dialogos-confirmacion.md).
+async function descartarConAviso(idCliente: string) {
+  try {
+    await descartar(idCliente)
+  } catch {
+    toast.error('No se pudo descartar')
+  }
+}
+
 async function descartarSerie(p: SeriePendiente) {
   const { anotaciones, repeticiones, rir, fecha } = p.cuerpo
   const confirmado = await confirmar({
@@ -60,7 +68,7 @@ async function descartarSerie(p: SeriePendiente) {
     accion: 'Descartar serie',
     tono: 'peligro',
   })
-  if (confirmado) void descartar(p.id_cliente)
+  if (confirmado) await descartarConAviso(p.id_cliente)
 }
 
 async function descartarDia(c: CompletadoPendiente) {
@@ -70,7 +78,7 @@ async function descartarDia(c: CompletadoPendiente) {
     accion: 'Descartar día',
     tono: 'peligro',
   })
-  if (confirmado) void descartar(c.id_cliente)
+  if (confirmado) await descartarConAviso(c.id_cliente)
 }
 
 export function IndicadorPendientes() {
