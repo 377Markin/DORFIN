@@ -1,8 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from typing import List
 
-from app.schemas.training import RoutineCreate, RoutineResponse
+from app.schemas.training import RoutineCreate, RoutineResponse, PrecargaResponse
+from app.controllers.training_logs import clave_nombre, ids_por_nombre, log_resumen
 from app.models.routine import Routine
 from app.utils.deps import get_db, get_current_user
 from app.models.user import User
@@ -41,6 +43,72 @@ def create_routine(
     db.commit()
     db.refresh(routine)
     return routine.to_dict()
+
+
+# Antes de /{routine_id}: si no, FastAPI intentaría convertir «precarga» en entero (422).
+@router.get("/precarga", response_model=PrecargaResponse)
+def precarga(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Todo lo que el teléfono necesita sin red para el detalle de cada rutina y la pantalla de
+    cada ejercicio, en una petición (docs/arquitectura/lectura-offline.md, sección 13.2).
+    Mismas formas que GET /rutinas/{id}, GET /rutinas/{id}/ejercicios/,
+    GET /training-logs/ultimo/{id} y el último del historial por nombre.
+    Número fijo de consultas, sean cuantos sean los ejercicios."""
+    rutinas = (
+        db.query(Routine)
+        .filter(Routine.usuario_id == current_user.id)
+        .order_by(Routine.dia)
+        .all()
+    )
+    ids_rutinas = [r.id for r in rutinas]
+    ejercicios = (
+        db.query(RutinaEjercicio)
+        .filter(RutinaEjercicio.rutina_id.in_(ids_rutinas))
+        .order_by(RutinaEjercicio.id)
+        .all()
+    ) if ids_rutinas else []
+
+    nombres = {e.nombre for e in ejercicios}
+    ids_nombre = ids_por_nombre(db, current_user.id, {clave_nombre(n) for n in nombres})
+    todos_ids = {e.id for e in ejercicios} | {i for ids in ids_nombre.values() for i in ids}
+
+    # El último registro del usuario de cada ejercicio, en una sola consulta.
+    ultimo: dict = {}
+    if todos_ids:
+        orden = func.row_number().over(
+            partition_by=TrainingLog.ejercicio_id,
+            order_by=(TrainingLog.fecha.desc(), TrainingLog.id.desc()),
+        ).label("orden")
+        sub = (
+            db.query(TrainingLog.id.label("id"), orden)
+            .filter(TrainingLog.usuario_id == current_user.id, TrainingLog.ejercicio_id.in_(todos_ids))
+            .subquery()
+        )
+        for log in db.query(TrainingLog).join(sub, TrainingLog.id == sub.c.id).filter(sub.c.orden == 1).all():
+            ultimo[log.ejercicio_id] = log
+
+    def mas_reciente(ids):
+        logs = [ultimo[i] for i in ids if i in ultimo]
+        return max(logs, key=lambda l: (l.fecha, l.id)) if logs else None
+
+    por_nombre = {}
+    for n in nombres:
+        log = mas_reciente(ids_nombre[clave_nombre(n)])
+        por_nombre[n] = log_resumen(log) if log else None
+
+    por_rutina: dict = {i: [] for i in ids_rutinas}
+    for e in ejercicios:
+        por_rutina[e.rutina_id].append(e.to_dict())
+
+    return {
+        "rutinas": [{"rutina": r.to_dict(), "ejercicios": por_rutina[r.id]} for r in rutinas],
+        "ultimo_por_ejercicio": {
+            str(e.id): (ultimo[e.id].to_dict() if e.id in ultimo else None) for e in ejercicios
+        },
+        "ultimo_por_nombre": por_nombre,
+    }
 
 
 @router.get("/{routine_id}", response_model=RoutineResponse)

@@ -12,6 +12,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { CloudOff, AlertTriangle, RefreshCw, X } from 'lucide-react'
 import { useAuthStore } from '@/lib/stores/authStore'
+import { invalidarPrecarga } from '@/lib/precarga'
 import {
   alSincronizar, descartar, estadoDeSerie, iniciarSincronizador, refrescarCola, reintentar, useColaStore,
   type EstadoSerie,
@@ -34,6 +35,7 @@ export function SincronizadorSeries() {
     qc.invalidateQueries({ queryKey: ['historial-semanal'] })
     qc.invalidateQueries({ queryKey: ['routines'] })
     qc.invalidateQueries({ queryKey: ['routine'] })
+    invalidarPrecarga(qc)
     const tardias = r.enviadas.filter((s) => Date.now() - s.creada_en > AVISO_MS).length
     if (tardias > 0) toast.success(tardias === 1 ? '✓ 1 serie sincronizada' : `✓ ${tardias} series sincronizadas`)
   }), [qc])

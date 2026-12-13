@@ -22,6 +22,7 @@ import PerfilPage      from '@/pages/PerfilPage'
 import PrivacyPage     from '@/pages/PrivacyPage'
 import TermsPage       from '@/pages/TermsPage'
 import LegalPage       from '@/pages/LegalPage'
+import { PrecargaSinConexion } from '@/components/shared/PrecargaSinConexion'
 
 const queryClient = createQueryClient()
 
@@ -74,6 +75,8 @@ function AppLayout() {
 
       {/* Series guardadas en el teléfono pendientes de llegar al servidor */}
       <SincronizadorSeries />
+      {/* «La última vez» de todos los ejercicios en el teléfono, para usar la app sin red */}
+      {isAuthenticated && <PrecargaSinConexion />}
       <IndicadorPendientes />
 
       {/* Modal de consentimiento legal obligatorio */}

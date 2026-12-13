@@ -18,7 +18,7 @@ import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import { AxiosError, type InternalAxiosRequestConfig, type AxiosResponse } from 'axios'
 import type { PersistedClient } from '@tanstack/react-query-persist-client'
-import { onlineManager, type Query, type QueryClient } from '@tanstack/react-query'
+import { focusManager, onlineManager, QueryClient as ClienteConsultas, type Query, type QueryClient } from '@tanstack/react-query'
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import Dexie from 'dexie'
@@ -38,6 +38,8 @@ import { cerrarSesionLocal } from '@/lib/hooks'
 import { ProveedorConsultas } from '@/components/shared/ProveedorConsultas'
 import { IndicadorSinConexion, textoSinConexion } from '@/components/shared/IndicadorSinConexion'
 import { SincronizadorSeries } from '@/components/shared/SeriesPendientes'
+import { PrecargaSinConexion } from '@/components/shared/PrecargaSinConexion'
+import { aplicarPrecarga } from '@/lib/precarga'
 import RutinasPage from '@/pages/RutinasPage'
 import RutinaDetailPage from '@/pages/RutinaDetailPage'
 import EjercicioPage from '@/pages/EjercicioPage'
@@ -48,6 +50,13 @@ const RUTINAS = [{ id: 1, usuario_id: 7, nombre: 'Pierna pesada', dia: 1, comple
 const EJERCICIOS = [{ id: 3, rutina_id: 1, nombre: 'Sentadilla', musculo: 'Pierna', series: 4, descanso: 90, rir_objetivo: [2, 2, 1, 1] }]
 const HISTORIAL = { ejercicio_nombre: 'Sentadilla', logs: [{ fecha: '2026-12-10', peso: 102.5, repeticiones: 5, rir: 2, series: 1 }] }
 const ULTIMO = { id: 9, usuario_id: 7, ejercicio_id: 3, series: 1, repeticiones: '5', rir: 2, descanso: '90s', anotaciones: '102.5', fecha: '2026-12-10' }
+
+// GET /rutinas/precarga: lo mismo, en una respuesta (sección 13.2).
+const PRECARGA = {
+  rutinas: [{ rutina: RUTINAS[0], ejercicios: EJERCICIOS }],
+  ultimo_por_ejercicio: { 3: ULTIMO },
+  ultimo_por_nombre: { Sentadilla: HISTORIAL.logs[HISTORIAL.logs.length - 1] },
+}
 
 const ok = (config: InternalAxiosRequestConfig, data: unknown, status = 200): Promise<AxiosResponse> =>
   Promise.resolve({ data, status, statusText: 'OK', headers: {}, config })
@@ -70,6 +79,7 @@ function servidorConRed() {
       return ok(config, { ...cuerpo, id: 100 + posts.length, usuario_id: 7 }, 201)
     }
     if (url === '/rutinas/') return ok(config, RUTINAS)
+    if (url === '/rutinas/precarga') return ok(config, PRECARGA)
     if (url === '/rutinas/1') return ok(config, RUTINAS[0])
     if (url === '/rutinas/1/ejercicios/') return ok(config, EJERCICIOS)
     if (url.includes('/historial/semanal')) return ok(config, [])
@@ -106,6 +116,7 @@ function abrirApp(entrada: Entrada, { conSincronizador = false, sinReintentos = 
       <MemoryRouter initialEntries={[entrada]}>
         <IndicadorSinConexion />
         {conSincronizador && <SincronizadorSeries />}
+        <PrecargaSinConexion />
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/rutinas" element={<RutinasPage />} />
@@ -635,6 +646,39 @@ describe('D. Varias aperturas seguidas sin red', () => {
     }
   })
 
+
+  it('D2. Fallo 2: con red solo la lista de rutinas; sin red, un ejercicio no visitado tiene «la última vez» y peso sugerido', async () => {
+    servidorConRed()
+    const qc = abrirApp('/rutinas')
+    expect(await screen.findByText('Pierna pesada')).toBeInTheDocument()
+    await waitFor(async () => expect(await cacheGuardada()).toContain('Pierna pesada'))
+    await new Promise((r) => setTimeout(r, 50)) // da tiempo a cualquier precarga en segundo plano
+    cerrarApp(qc)
+
+    servidorSinRed()
+    modoAvion()
+    abrirApp(ejercicioDesdeRutina)
+    await waitFor(() => expect(useWorkoutStore.getState().activeExercise).not.toBeNull())
+    expect(screen.queryByText('Sin conexión · no hay datos guardados de este ejercicio')).not.toBeInTheDocument()
+    expect(screen.getByText('102.5KG / 5 REPS / RIR 2')).toBeInTheDocument()
+    expect(useWorkoutStore.getState().activeExercise?.sets[0]).toMatchObject({ peso: 102.5, repeticiones: 5 })
+  })
+
+  it('D3. Fallo 2: con red solo la lista de rutinas; sin red se llega al ejercicio desde el detalle de la rutina', async () => {
+    servidorConRed()
+    const qc = abrirApp('/rutinas')
+    expect(await screen.findByText('Pierna pesada')).toBeInTheDocument()
+    await waitFor(async () => expect(await cacheGuardada()).toContain('Pierna pesada'))
+    await new Promise((r) => setTimeout(r, 50))
+    cerrarApp(qc)
+
+    servidorSinRed()
+    modoAvion()
+    abrirApp('/rutinas')
+    fireEvent.click(await screen.findByText('Pierna pesada'))
+    fireEvent.click(await screen.findByText('Sentadilla', {}, { timeout: 500 }))
+    expect(await screen.findByText('102.5KG / 5 REPS / RIR 2')).toBeInTheDocument()
+  })
 })
 
 // ─────────────────────────────────────────────────────────────
@@ -717,5 +761,121 @@ describe('E. La copia del teléfono solo mejora (sección 13.1)', () => {
     abrirApp('/rutinas')
     expect(await screen.findByText('Pierna pesada')).toBeInTheDocument()
     await waitFor(async () => expect(await cacheGuardada()).toContain('Pierna pesada'))
+  })
+})
+
+// ─────────────────────────────────────────────────────────────
+describe('F. Precarga de todos los ejercicios (GET /rutinas/precarga, sección 13.2)', () => {
+  const precargas = () => peticiones.filter((p) => p === 'GET /rutinas/precarga').length
+
+  /** Con red, solo la lista de rutinas; después se cierra. */
+  async function soloListaConRed() {
+    const qc = abrirApp('/rutinas')
+    expect(await screen.findByText('Pierna pesada')).toBeInTheDocument()
+    await waitFor(async () => expect(await cacheGuardada()).toContain('Pierna pesada'))
+    await new Promise((r) => setTimeout(r, 50))
+    cerrarApp(qc)
+  }
+
+  it('F1. Una sola petición al abrir con red; sus piezas se guardan en el teléfono, ella no', async () => {
+    servidorConRed()
+    await soloListaConRed()
+    expect(precargas()).toBe(1)
+    const c = JSON.parse(await cacheGuardada()) as PersistedClient
+    const claves = c.clientState.queries.map((q) => JSON.stringify(q.queryKey))
+    expect(claves).toEqual(expect.arrayContaining([
+      '["routine","1"]', '["rutina-ejercicios","1"]', '["ultimo-log",3]', '["ultimo-log-nombre","Sentadilla"]',
+    ]))
+    expect(claves).not.toContain('["precarga"]')
+  })
+
+  /**
+   * Servidor con red que aún no tiene GET /rutinas/precarga (frontend publicado antes que Render).
+   * El backend anterior responde 422 (lee «precarga» como /rutinas/{routine_id} y no es un entero);
+   * se prueba también 404.
+   */
+  function servidorSinPrecarga(status = 422) {
+    servidorConRed()
+    const base = apiClient.defaults.adapter as (c: InternalAxiosRequestConfig) => Promise<AxiosResponse>
+    apiClient.defaults.adapter = (config) => {
+      if (config.url === '/rutinas/precarga') {
+        peticiones.push('GET /rutinas/precarga')
+        return Promise.reject(http(config, status))
+      }
+      return base(config)
+    }
+  }
+
+  it.each([422, 404])('F2. Backend sin el endpoint (%i): una petición, sin reintentos, y con red todo funciona como antes', async (status) => {
+    servidorSinPrecarga(status)
+    const lista = abrirApp('/rutinas')
+    expect(await screen.findByText('Pierna pesada')).toBeInTheDocument()
+    await waitFor(() => expect(precargas()).toBe(1))
+    // Ni reintentos ni una petición nueva cada vez que la app vuelve al primer plano.
+    await new Promise((r) => setTimeout(r, 50))
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+    await new Promise((r) => setTimeout(r, 50))
+    focusManager.setFocused(undefined)
+    expect(precargas()).toBe(1)
+    await waitFor(async () => expect(await cacheGuardada()).toContain('Pierna pesada'))
+    cerrarApp(lista)
+    expect(await cacheGuardada()).not.toContain('"ultimo-log"')
+
+    const qc = abrirApp(ejercicioDesdeRutina)
+    expect(await screen.findByText('102.5KG / 5 REPS / RIR 2')).toBeInTheDocument()
+    expect(useAuthStore.getState().isAuthenticated).toBe(true)
+    cerrarApp(qc)
+  })
+
+  it('F2-b. Backend sin el endpoint: sin red, lo no abierto sigue diciendo la verdad', async () => {
+    servidorSinPrecarga()
+    await soloListaConRed()
+    servidorSinRed()
+    modoAvion()
+    abrirApp(ejercicioDesdeRutina)
+    expect(await screen.findByText('Sin conexión · no hay datos guardados de este ejercicio')).toBeInTheDocument()
+  })
+
+  it('F3. No pisa un dato más reciente; sí uno más viejo', () => {
+    const qc = new ClienteConsultas()
+    const ahora = Date.now()
+    qc.setQueryData(['ultimo-log-nombre', 'Sentadilla'], { fecha: '2026-12-12', peso: 110, repeticiones: 3, rir: 0, series: 1 }, { updatedAt: ahora })
+    qc.setQueryData(['ultimo-log', 3], { ...ULTIMO, anotaciones: '90' }, { updatedAt: ahora - 60_000 })
+    aplicarPrecarga(qc, PRECARGA as any, ahora - 1000)
+    expect(qc.getQueryData(['ultimo-log-nombre', 'Sentadilla'])).toMatchObject({ peso: 110 })
+    expect(qc.getQueryData(['ultimo-log', 3])).toMatchObject({ anotaciones: '102.5' })
+    expect(qc.getQueryState(['ultimo-log', 3])?.dataUpdatedAt).toBe(ahora - 1000)
+    expect(qc.getQueryData(['rutina-ejercicios', '1'])).toEqual(EJERCICIOS)
+  })
+
+  it('F4. «La última vez» de la cola sigue teniendo prioridad sobre la precarga', async () => {
+    servidorConRed()
+    await soloListaConRed()
+    await db.series_pendientes.add({
+      id_cliente: 'id-ficticio-5', usuario_id: 7, nombre: 'Sentadilla', creada_en: Date.now() - 86400_000, intentos: 0, estado: 'pendiente',
+      cuerpo: { ejercicio_id: 3, series: 1, repeticiones: '6', rir: 1, descanso: '90s', anotaciones: '105', fecha: '2026-12-11', id_cliente: 'id-ficticio-5' },
+    })
+    servidorSinRed()
+    modoAvion()
+    abrirApp(ejercicioDesdeRutina)
+    expect(await screen.findByText('105KG / 6 REPS / RIR 1')).toBeInTheDocument()
+    expect(screen.getByText('En el teléfono · sin sincronizar')).toBeInTheDocument()
+    await waitFor(() => expect(useWorkoutStore.getState().activeExercise?.sets[0]).toMatchObject({ peso: 105, repeticiones: 6 }))
+  })
+
+  it('F5. Se vuelve a pedir después de sincronizar series de la cola', async () => {
+    servidorConRed()
+    await db.series_pendientes.add({
+      id_cliente: 'id-ficticio-6', usuario_id: 7, nombre: 'Sentadilla', creada_en: Date.now(), intentos: 0, estado: 'pendiente',
+      cuerpo: { ejercicio_id: 3, series: 1, repeticiones: '5', rir: 2, descanso: '90s', anotaciones: '107.5', fecha: '2026-12-12', id_cliente: 'id-ficticio-6' },
+    })
+    navegadorEnLinea = false
+    abrirApp('/rutinas', { conSincronizador: true })
+    expect(await screen.findByText('Pierna pesada', {}, { timeout: 500 }).catch(() => null)).toBeNull() // sin red y sin copia
+    navegadorEnLinea = true
+    window.dispatchEvent(new Event('online'))
+    await waitFor(async () => expect(await db.series_pendientes.count()).toBe(0))
+    await waitFor(() => expect(precargas()).toBe(2)) // al abrir con red + tras sincronizar
   })
 })

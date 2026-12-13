@@ -10,6 +10,7 @@ import { EmptyState, Skeleton, PageHeader } from '@/components/shared'
 import { NotaSinSincronizar } from '@/components/shared/SeriesPendientes'
 import { useQueryClient } from '@tanstack/react-query'
 import { useSinConexion, exigirConexion, navegadorSinRed } from '@/lib/red'
+import { invalidarPrecarga } from '@/lib/precarga'
 
 const MUSCLE_GROUPS = [
   'Pectoral, hombro y tríceps',
@@ -201,6 +202,7 @@ export default function RutinasPage() {
           localStorage.removeItem(CICLO_KEY)
           routinesApi.resetCiclo().then(() => {
             qc.invalidateQueries({ queryKey: ['routines'] })
+            invalidarPrecarga(qc)
           })
         }
       }
@@ -221,6 +223,7 @@ export default function RutinasPage() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['routines'] })
       qc.invalidateQueries({ queryKey: ['streak'] })
+      invalidarPrecarga(qc)
     },
   })
   const [showForm, setShowForm] = useState(false)

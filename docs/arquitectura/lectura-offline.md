@@ -8,7 +8,8 @@ entrega trata de **leer**.
 **Estado:** aprobado (sección 11) e implementado en la rama `feat/lectura-offline` (PR #5).
 **Probado en el iPhone el 12-12-2026: dos fallos graves.** Diagnóstico y corrección en la
 **sección 13, aprobada el 12-12-2026** en dos PR: A (fallo 1, rama `fix/cache-sin-red`,
-implementado) y B (fallo 2, endpoint de precarga, después de fusionar el A). La fase 1
+fusionado el 12-12-2026 como PR #6) y B (fallo 2, endpoint de precarga, rama
+`feat/precarga-sin-red`, implementado; sección 13.5). La fase 1
 añadió `dorfin-pwa/src/tests/lectura-offline.test.tsx` con 10 pruebas que describían el
 comportamiento de `main` (14ba70f). En la fase 2 se invirtieron (fallan con ese código y pasan
 con el nuevo) y se añadieron las de la sección 10.
@@ -578,3 +579,65 @@ PR B).
 
 Si en algún paso ves «Abre DORFIN una vez con internet…» o desaparece «La última vez» de un
 ejercicio que abriste en el paso 1, anota en qué apertura y qué pantalla.
+
+### 13.5 Lo implementado en el PR B (fallo 2)
+
+Rama `feat/precarga-sin-red`, desde `main` con el PR #6 fusionado:
+
+1. `test(pwa)`: D2 y D3 (apartadas del PR A, que habrían dejado su CI en rojo).
+2. `test(api)`: `tests/test_precarga.py`. Cada pieza coincide con `GET /rutinas/{id}`,
+   `GET /rutinas/{id}/ejercicios/`, `GET /training-logs/ultimo/{id}` y el último del historial por
+   nombre; una rutina sin ejercicios da `[]` y un ejercicio sin registros, `null`; un usuario nunca
+   recibe rutinas ni registros de otro (ni siquiera series que otra persona registró con el id de un
+   ejercicio suyo); sin sesión, 403 sin cabecera y 401 con un token falso, como el resto de la API; y
+   **el mismo número de consultas con 1 que con 12 ejercicios** (como mucho 6, contando la del
+   usuario de la sesión).
+3. `refactor(api)`: `log_resumen`, `clave_nombre` e `ids_por_nombre` en `training_logs.py`, que usan
+   el historial por nombre y la precarga, para que no diverjan. Sin cambios en el historial: se sigue
+   comparando `lower()` del nombre guardado sin quitarle espacios («Sentadilla» y «SENTADILLA»
+   comparten historial; «sentadilla » con un espacio al final, no). Así era antes.
+4. `feat(api)`: `GET /rutinas/precarga` (`response_model=PrecargaResponse`, con los mismos esquemas
+   que los endpoints de siempre), declarado antes de `/{routine_id}`. Cuatro consultas: rutinas,
+   sus ejercicios, `ids_por_nombre` (dos) y el último registro de cada ejercicio con `row_number()`.
+5. `feat(pwa)`: `routinesApi.precarga()`, `src/lib/precarga.ts` (`aplicarPrecarga`,
+   `invalidarPrecarga`) y `PrecargaSinConexion`, montado en `App.tsx` con sesión. Se pide al abrir
+   con red, tras restaurar la copia; se vuelve a pedir al sincronizar la cola, al registrar una
+   serie, al crear o borrar una rutina o un ejercicio, al registrar un descanso, al reiniciar el
+   ciclo y al completar una rutina. Cada pieza se coloca solo si su clave no tiene datos o los tiene
+   más viejos que la precarga (`setQueryData` con `updatedAt` = hora de la respuesta). `['precarga']`
+   no se guarda en el teléfono; sus piezas sí.
+6. `fix(pwa)`: **el backend anterior responde 422, no 404** (lee «precarga» como `{routine_id}`).
+   Comprobado ejecutando `main` en local con una sesión ficticia. El cliente trata 404 y 422 como
+   «no disponible» (`null`): sin reintentos, sin peticiones nuevas al volver al primer plano, y la
+   app funciona como antes. Prueba F2 con los dos códigos.
+
+Pruebas del frontend (bloque F): una sola petición al abrir y qué claves se guardan (F1); backend
+sin el endpoint, 422 y 404 (F2 y F2-b); no pisa un dato más reciente y sí uno más viejo (F3); la
+cola sigue teniendo prioridad (F4); se vuelve a pedir tras sincronizar la cola (F5).
+`HUELLA_API` actualizada; `VERSION_CACHE` no cambia (las formas guardadas son las mismas). Sin
+cambio de esquema en Neon.
+
+**Orden de publicación.** El frontend tolera el backend anterior (F2), así que si Vercel publica
+antes que Render, lo peor es que durante unos minutos no haya precarga. Para saber que Render ya
+tiene el endpoint no basta con `curl` sin sesión: los dos backends responden 403 sin token y 401
+con uno falso, y `GET /` siempre dice `version 2.0.0`. Las comprobaciones válidas:
+
+- En el panel de Render, *Events* del servicio: «Deploy live» con el commit de la fusión.
+- Con tu sesión, en la consola del navegador con `dorfin.vercel.app` abierto:
+  `fetch('https://dorfin-api.onrender.com/rutinas/precarga', { headers: { Authorization: 'Bearer ' + localStorage.getItem('access_token') } }).then(r => r.status)`
+  → **200** con el endpoint; **422**, todavía el backend anterior. No hace falta copiar el token a
+  ningún sitio.
+
+### 13.6 Cómo comprobar el PR B en el iPhone
+
+1. Con red, abre DORFIN y **solo** la lista de rutinas. Espera a que cargue (si Render dormía,
+   hasta ~1 min) y unos segundos más. No abras ninguna rutina.
+2. Cierra la app desde el selector de apps y activa el modo avión (wifi apagado).
+3. **Apertura 1:** entra en una rutina que no abriste con red: deben verse sus ejercicios. Entra en
+   un ejercicio: «La última vez» y el peso sugerido (no «Sin conexión · no hay datos guardados de
+   este ejercicio»). Completa una serie, espera 1 minuto y cierra la app desde el selector.
+4. **Aperturas 2 y 3:** lo mismo con otras rutinas y otros ejercicios. En el ejercicio de la
+   apertura 1, «La última vez» debe ser la serie de la cola («En el teléfono · sin sincronizar»).
+5. Quita el modo avión con la app abierta: las series se envían una vez, el indicador desaparece y,
+   en unos segundos, «La última vez» de esos ejercicios pasa a ser la de hoy (la precarga se vuelve
+   a pedir tras sincronizar).

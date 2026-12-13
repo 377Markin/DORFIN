@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 from uuid import UUID
 
 
@@ -148,3 +148,17 @@ class RutinaEjercicioResponse(BaseModel):
     series: Optional[int] = 4
     descanso: Optional[int] = 90
     rir_objetivo: Optional[List[int]] = None
+
+# ── Precarga para usar la app sin red (docs/arquitectura/lectura-offline.md, 13.2) ──
+class PrecargaRutina(BaseModel):
+    rutina: RoutineResponse                    # igual que GET /rutinas/{id}
+    ejercicios: List[RutinaEjercicioResponse]  # igual que GET /rutinas/{id}/ejercicios/
+
+
+class PrecargaResponse(BaseModel):
+    rutinas: List[PrecargaRutina]
+    # Igual que GET /training-logs/ultimo/{id}; null si no hay registros (allí, 404).
+    ultimo_por_ejercicio: Dict[str, Optional[TrainingLogResponse]]
+    # Clave: el nombre tal como está guardado. Valor: el último elemento de
+    # GET /training-logs/ejercicio/nombre/{nombre}/historial, o null.
+    ultimo_por_nombre: Dict[str, Optional[Dict[str, Any]]]
