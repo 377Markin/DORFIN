@@ -5,6 +5,7 @@ import { useStreak } from '@/lib/hooks'
 import { useAuthStore } from '@/lib/stores/authStore'
 import { Skeleton } from '@/components/shared'
 import { NotaSinSincronizar } from '@/components/shared/SeriesPendientes'
+import { TarjetaEjercicioAMedias } from '@/components/shared/EjercicioAMedias'
 
 export default function HomePage() {
   const user = useAuthStore((s) => s.user)
@@ -21,6 +22,11 @@ export default function HomePage() {
         <h1 className="font-display text-4xl text-dorfin-text tracking-wide">
           {user?.nombre?.toUpperCase() ?? 'ATLETA'} 👋
         </h1>
+      </div>
+
+      {/* Ejercicio a medias del que saliste: «Continuar» (docs/arquitectura/ejercicio-en-curso.md, D3) */}
+      <div className="px-5 empty:hidden">
+        <TarjetaEjercicioAMedias />
       </div>
 
       {/* Mascot */}

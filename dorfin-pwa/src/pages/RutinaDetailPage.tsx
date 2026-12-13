@@ -16,6 +16,9 @@ import { confirmar } from '@/lib/confirmacion'
 import { invalidarPrecarga } from '@/lib/precarga'
 import { confirmarBorrarEjercicio } from '@/lib/borrado'
 import { claveMarcas, etiquetaDia, leerMarcas } from '@/lib/ciclo'
+import { useWorkoutStore } from '@/lib/stores/workoutStore'
+import { caducado, esElMismo, seriesHechas } from '@/lib/ejercicioEnCurso'
+import { TarjetaEjercicioAMedias } from '@/components/shared/EjercicioAMedias'
 
 export default function RutinaDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -56,6 +59,9 @@ export default function RutinaDetailPage() {
         localStorage.setItem(storageKey, JSON.stringify(next))
         return next
       })
+      // Escrita la marca, el ejercicio en curso ya no hace falta (ejercicio-en-curso.md 4.4).
+      const f = user ? useWorkoutStore.getState().cargar(user.id) : null
+      if (f && f.ejercicio.id === ejId) useWorkoutStore.getState().descartar(f.usuario_id)
     }
   }, [location.state])
 
@@ -100,9 +106,15 @@ export default function RutinaDetailPage() {
       if (ejercicios.length === 0) {
         // Sin ejercicios — limpiar todo
         localStorage.removeItem(storageKey)
+        const f = user ? useWorkoutStore.getState().cargar(user.id) : null
+        if (f && f.rutina_id === String(id)) useWorkoutStore.getState().descartar(f.usuario_id)
         setCompletados([])
       } else {
         const validIds = ejercicios.map(e => e.id)
+        // Ejercicio en curso de esta rutina que ya no está en ella: se descarta (sus series siguen
+        // en el historial por nombre; ejercicio-en-curso.md 4.3).
+        const f = user ? useWorkoutStore.getState().cargar(user.id) : null
+        if (f && f.rutina_id === String(id) && !validIds.includes(f.ejercicio.id)) useWorkoutStore.getState().descartar(f.usuario_id)
         setCompletados(prev => {
           const clean = prev.filter(i => validIds.includes(i))
           localStorage.setItem(storageKey, JSON.stringify(clean))
@@ -183,7 +195,23 @@ export default function RutinaDetailPage() {
     })
   }
 
-  function handleEjercicioClick(ej: RutinaEjercicio) {
+  async function handleEjercicioClick(ej: RutinaEjercicio) {
+    // D5: otro ejercicio a medias con alguna serie efectiva hecha → se pregunta antes de empezar este.
+    const f = user ? useWorkoutStore.getState().cargar(user.id) : null
+    if (f && !caducado(f) && !esElMismo(f, ej.id, id)) {
+      const hechas = seriesHechas(f)
+      if (hechas > 0) {
+        const si = await confirmar({
+          titulo: 'EJERCICIO A MEDIAS',
+          texto: `Tienes ${f.ejercicio.nombre} a medias (${hechas} de ${f.total_series}). ¿Empezar ${ej.nombre}? Las series hechas se conservan.`,
+          accion: `Empezar ${ej.nombre}`,
+          tono: 'normal',
+          conservaHistorial: true,
+        })
+        if (!si) return
+        useWorkoutStore.getState().descartar(f.usuario_id)
+      }
+    }
     navigate(`/ejercicio/${ej.id}`, {
       state: {
         exercise: { id: ej.id, nombre: ej.nombre, musculo: ej.musculo ?? '', descripcion: ej.descripcion ?? '' },
@@ -313,6 +341,7 @@ export default function RutinaDetailPage() {
       </div>
 
       <div className="px-5 space-y-3">
+        <TarjetaEjercicioAMedias rutinaId={id} />
         {loadingEjercicios ? (
           Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-16 w-full" />)
         ) : ejercicios === undefined ? (
@@ -368,7 +397,7 @@ export default function RutinaDetailPage() {
                     }
                   </button>
 
-                  <button className="flex-1 min-w-0 text-left" onClick={() => handleEjercicioClick(ej)}>
+                  <button className="flex-1 min-w-0 text-left" onClick={() => void handleEjercicioClick(ej)}>
                     <h3 className={`font-semibold text-base leading-tight ${hecho ? 'text-dorfin-green' : 'text-dorfin-text'}`}>
                       {ej.nombre}
                     </h3>
