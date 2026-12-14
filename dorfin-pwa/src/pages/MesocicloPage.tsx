@@ -329,7 +329,6 @@ function SheetMedidas({ semana, form, setForm, onClose, onGuardar, isPending, us
     const cadera  = n('cadera')
 
     // Construir objeto para validación (incluye todos los campos)
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const paraValidar: any = {
       sexo:   user.sexo,
       peso:   user.peso,
