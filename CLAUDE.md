@@ -24,6 +24,7 @@ npm run dev                  # Vite en :5173; define VITE_API_URL (por defecto h
 npx vitest run               # todas las pruebas (npm test = modo watch)
 npx vitest run src/tests/session.test.tsx   # un archivo; añade -t "nombre" para una sola prueba
 npm run build                # tsc + vite build; CI comprueba que existan dist/sw.js y dist/manifest.webmanifest
+npm run lint                 # ESLint 9 (eslint.config.js): solo rules-of-hooks (error) y exhaustive-deps (aviso); en CI
 ```
 
 CI (`.github/workflows/ci.yml`) también falla si hay en seguimiento algún archivo `.env*` distinto de `.env.example` (o `*.bak`/`*.backup`), o si aparece en el árbol algo parecido a una URL de BD de Neon, una clave de Resend o un `SECRET_KEY` hexadecimal.
@@ -66,7 +67,7 @@ CI (`.github/workflows/ci.yml`) también falla si hay en seguimiento algún arch
 
 ## Pendientes conocidos
 Solo anotados; no corregirlos sin que se pida.
-- `npm run lint` existe, pero no hay configuración de ESLint en el repo (por eso no está en CI).
+- `npm run lint` da avisos de `react-hooks/exhaustive-deps` (no rompen el CI); se revisan aparte.
 - `frontback/` (prototipo HTML estático antiguo) y `test_db.py` (script manual en la raíz, fuera de la suite de pruebas) son restos sin uso.
 - No hay migraciones de BD (sin Alembic): `create_all` solo crea tablas nuevas.
 - `TrainingLog` (y otros modelos vía `BaseModel`) guarda fechas como texto `YYYY-MM-DD` en columnas `Date`: PostgreSQL las convierte, SQLite no (las pruebas de `/training-logs` usan un adaptador, ver `tests/test_registro_offline.py`).
