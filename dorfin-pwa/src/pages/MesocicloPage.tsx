@@ -11,6 +11,9 @@ import { useIsRestoring } from '@tanstack/react-query'
 import { mesociclosApi } from '@/lib/api'
 import { useAuthStore } from '@/lib/stores/authStore'
 import { useSinConexion, exigirConexion } from '@/lib/red'
+import { fechaLocal } from '@/lib/sync/cola'
+import { mensajeDelServidor } from '@/lib/api/errores'
+import toast from 'react-hot-toast'
 import { calcularGrasaCorporal, validarMedidas, type MedidasCorporales } from '@/lib/bodyfat'
 import { CampoMedidaUnificado, ModalAyudaMedida, GRUPOS_MEDIDAS, CAMPOS_OBLIGATORIOS } from '@/components/medidas'
 import { confianzaANivel, LABEL_PRECISION, COLOR_PRECISION } from '@/types'
@@ -648,6 +651,7 @@ export default function MesocicloPage() {
     mutationFn: ({ semanas_extra, meta }: { semanas_extra: number; meta: string }) =>
       mesociclosApi.extender(meso!.id, semanas_extra, meta),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['mesociclo-activo'] }); setShowFinCiclo(false) },
+    onError: (e) => toast.error(mensajeDelServidor(e, 'No se pudo extender el mesociclo')),
   })
 
   const [form, setForm] = useState({
@@ -733,12 +737,16 @@ export default function MesocicloPage() {
     }
   }, [meso])
 
+  // La semana N empieza el día 7·(N−1), igual que «Sem N» (antes se abría cada 5 días:
+  // docs/arquitectura/mesociclo.md, 1.4).
+  const DIAS_POR_SEMANA = 7
+
   function puedeRegistrarSemana(semana: number): boolean {
-    return diasDesdeInicio >= (semana - 1) * 5
+    return diasDesdeInicio >= (semana - 1) * DIAS_POR_SEMANA
   }
 
   function diasParaDesbloquear(semana: number): number {
-    return Math.max(0, (semana - 1) * 5 - diasDesdeInicio)
+    return Math.max(0, (semana - 1) * DIAS_POR_SEMANA - diasDesdeInicio)
   }
 
   function abrirSemana(semana: number) {
@@ -820,9 +828,15 @@ export default function MesocicloPage() {
 
   function handleCreate() {
     if (sinConexion) { conRed(() => undefined)(); return }
+    // Obligatorio, > 0 y ≤ 400 kg, como valida el servidor (antes, vacío se guardaba como 0 kg).
+    const peso = Number(form.peso_inicial.trim().replace(',', '.'))
+    if (!form.peso_inicial.trim() || !Number.isFinite(peso) || peso <= 0 || peso > 400) {
+      toast.error('Escribe tu peso inicial: mayor que 0 y como mucho 400 kg.')
+      return
+    }
     createMeso.mutate({
-      fecha_inicio: new Date().toISOString().split('T')[0],
-      peso_inicial: Number(form.peso_inicial) || 0,
+      fecha_inicio: fechaLocal(), // día del teléfono; toISOString() daría mañana desde las 19:00 (UTC)
+      peso_inicial: peso,
       medidas: {}, meta: form.meta,
       duracion_semanas: form.frecuencia_medidas === 'mensual'
         ? Number(form.duracion_semanas) * 4 : Number(form.duracion_semanas),

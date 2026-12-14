@@ -17,6 +17,7 @@ import toast from 'react-hot-toast'
 import { useNavigate } from 'react-router-dom'
 import { useMesocicloActivo } from '@/lib/hooks'
 import { mesociclosApi } from '@/lib/api'
+import { mensajeDelServidor } from '@/lib/api/errores'
 import type { PersonalRecord, WeeklyVolume } from '@/types'
 import { COLORES } from '@/lib/colores'
 import { fotoVisible, prepararFoto } from '@/lib/fotoPerfil'
@@ -544,7 +545,7 @@ export default function PerfilPage() {
       toast.success('Meta actualizada')
       setShowSettings(false)
     },
-    onError: () => toast.error('Error al actualizar'),
+    onError: (e) => toast.error(mensajeDelServidor(e, 'Error al actualizar')),
   })
 
   const deleteAccount = useMutation({
