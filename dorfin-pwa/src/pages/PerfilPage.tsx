@@ -261,10 +261,11 @@ function HistorialEjercicioModal({ pr, onClose }: { pr: PersonalRecord; onClose:
 
 function MesocicloStats({ meso }: { meso: any }) {
   const hist = meso?.historial_medidas ?? []
-  if (hist.length < 1) return null
-
+  // Los hooks van antes de cualquier return (react-hooks/rules-of-hooks, #45).
   const [semanaBase, setSemanaBase] = useState(0)
   const [semanaComp, setSemanaComp] = useState(hist.length > 1 ? hist.length - 1 : 0)
+
+  if (hist.length < 1) return null
 
   const MEDIDAS_LABELS: Record<string, string> = {
     peso_kg: 'Peso', cuello: 'Cuello', hombros: 'Hombros', pecho: 'Pecho',
