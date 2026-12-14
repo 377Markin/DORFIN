@@ -261,10 +261,11 @@ function HistorialEjercicioModal({ pr, onClose }: { pr: PersonalRecord; onClose:
 
 function MesocicloStats({ meso }: { meso: any }) {
   const hist = meso?.historial_medidas ?? []
-  if (hist.length < 1) return null
-
+  // Los hooks van antes de cualquier return (react-hooks/rules-of-hooks, #45).
   const [semanaBase, setSemanaBase] = useState(0)
   const [semanaComp, setSemanaComp] = useState(hist.length > 1 ? hist.length - 1 : 0)
+
+  if (hist.length < 1) return null
 
   const MEDIDAS_LABELS: Record<string, string> = {
     peso_kg: 'Peso', cuello: 'Cuello', hombros: 'Hombros', pecho: 'Pecho',
@@ -669,7 +670,11 @@ export default function PerfilPage() {
         ) : null}
 
         {/* Progreso mesociclo */}
-        {mesoActivo && <MesocicloStats meso={mesoActivo} />}
+        {/* La key reinicia la selección de semanas si cambia el mesociclo o su historial (p. ej., copia
+            guardada sin medidas y luego la respuesta del servidor): así compara la 1 con la última (#45). */}
+        {mesoActivo && (
+          <MesocicloStats key={`${mesoActivo.id}-${mesoActivo.historial_medidas?.length ?? 0}`} meso={mesoActivo} />
+        )}
 
         {/* Records personales */}
         {!isLoading && stats?.personal_records?.length ? (

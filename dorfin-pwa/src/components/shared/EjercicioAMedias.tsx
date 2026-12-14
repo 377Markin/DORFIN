@@ -16,13 +16,13 @@ import {
   caducado, estadoDeRuta, serieActual, seriesHechas, type EjercicioEnCurso,
 } from '@/lib/ejercicioEnCurso'
 
-const usarUsuario = () => useAuthStore((s) => (s.isAuthenticated ? s.user?.id : undefined))
+const useUsuarioActivo = () => useAuthStore((s) => (s.isAuthenticated ? s.user?.id : undefined))
 
 const dondeVa = (f: EjercicioEnCurso) =>
   f.fase === 'warmup' ? `aproximación ${f.aproximacion + 1}` : `serie ${serieActual(f)} de ${f.total_series}`
 
 export function ReanudarAlAbrir() {
-  const usuarioId = usarUsuario()
+  const usuarioId = useUsuarioActivo()
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const revisado = useRef<number | undefined>(undefined)
@@ -51,7 +51,7 @@ export function ReanudarAlAbrir() {
 }
 
 export function TarjetaEjercicioAMedias({ rutinaId }: { rutinaId?: string | number }) {
-  const usuarioId = usarUsuario()
+  const usuarioId = useUsuarioActivo()
   const enCurso = useWorkoutStore((s) => s.enCurso)
   const navigate = useNavigate()
 

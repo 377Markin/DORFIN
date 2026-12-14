@@ -6,6 +6,8 @@
  * 2. Si crear, extender o guardar la meta falla, se avisa con el mensaje del servidor; un peso vacío
  *    se avisa sin hacer la petición.
  * 3. La semana N se desbloquea el día 7·(N−1), como «Sem N» (antes, cada 5 días).
+ * 4. «Progreso del mesociclo» en Perfil compara la semana 1 con la última aunque el historial
+ *    llegue después de pintarse vacío (copia guardada y luego respuesta del servidor, #45).
  * Datos ficticios; la API se simula con el adaptador de axios.
  */
 // Antes de crear cualquier Date: el teléfono está en Colombia (UTC − 5, sin horario de verano).
@@ -178,5 +180,23 @@ describe('3. Desbloqueo de semanas cada 7 días', () => {
     pintar(<MesocicloPage />)
     expect(screen.getByText(/Sem 2/)).toBeInTheDocument()
     expect(screen.getAllByText(/^En \d+d$/).map((e) => e.textContent)).toEqual(['En 7d', 'En 14d'])
+  })
+})
+
+describe('4. Progreso del mesociclo en Perfil', () => {
+  const semana = (n: number, peso: number) => ({ fecha: '2026-12-01', semana: n, mes: 1, medidas: { peso_kg: peso } })
+
+  it('pintado sin medidas y luego con 3, compara la semana 1 con la 3', () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const arbol = () => <QueryClientProvider client={qc}><MemoryRouter><PerfilPage /></MemoryRouter></QueryClientProvider>
+
+    estado.meso = MESO // copia guardada: aún sin medidas
+    const { rerender } = render(arbol())
+    expect(screen.queryByText('Progreso del mesociclo')).not.toBeInTheDocument()
+
+    // Llega la respuesta del servidor sin que Perfil se desmonte.
+    estado.meso = { ...MESO, historial_medidas: [semana(1, 80), semana(2, 79), semana(3, 78)] }
+    rerender(arbol())
+    expect(screen.getByText('Sem 1 → Sem 3')).toBeInTheDocument()
   })
 })

@@ -61,6 +61,8 @@ jobs:
           cache: npm
           cache-dependency-path: dorfin-pwa/package-lock.json
       - run: npm ci
+      - name: Lint (hooks de React)
+        run: npm run lint
       - name: Pruebas
         run: npx vitest run
       - name: Compilar PWA
