@@ -670,7 +670,11 @@ export default function PerfilPage() {
         ) : null}
 
         {/* Progreso mesociclo */}
-        {mesoActivo && <MesocicloStats meso={mesoActivo} />}
+        {/* La key reinicia la selección de semanas si cambia el mesociclo o su historial (p. ej., copia
+            guardada sin medidas y luego la respuesta del servidor): así compara la 1 con la última (#45). */}
+        {mesoActivo && (
+          <MesocicloStats key={`${mesoActivo.id}-${mesoActivo.historial_medidas?.length ?? 0}`} meso={mesoActivo} />
+        )}
 
         {/* Records personales */}
         {!isLoading && stats?.personal_records?.length ? (
