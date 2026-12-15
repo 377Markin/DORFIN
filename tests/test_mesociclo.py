@@ -157,3 +157,102 @@ def test_extender_fuera_de_las_opciones_da_422(client, usuario, cuerpo, texto):
     assert r.status_code == 422, r.text
     assert texto in _mensajes(r)
     assert _actual(client, usuario)["duracion_semanas"] == 12
+
+
+# ── Ciclo de vida (docs/arquitectura/mesociclo-ciclo-de-vida.md, #49) ──
+HOY = "2026-12-13"
+
+
+@pytest.fixture
+def hoy_fijo():
+    """«Hoy» del usuario fijado en HOY (la dependencia hoy_usuario de los endpoints)."""
+    from datetime import date
+    from main import app
+    from app.utils.zona_horaria import hoy_usuario
+    app.dependency_overrides[hoy_usuario] = lambda: date.fromisoformat(HOY)
+    yield
+    app.dependency_overrides.pop(hoy_usuario, None)
+
+
+def _registrar(client, usuario, meso_id, semana):
+    return client.post(f"/mesociclos/{meso_id}/medidas", headers=_h(usuario),
+                       json={"semana": semana, "mes": 1, "medidas": {"cintura": 80}})
+
+
+def _de_4_semanas(client, usuario, inicio):
+    """Como tu mesociclo 5: 4 semanas, que ya no es una opción del formulario."""
+    meso = _crear(client, usuario, fecha_inicio=inicio).json()
+    _poner_en_bd(meso["id"], duracion_semanas=4)
+    return meso
+
+
+def test_terminado_por_tiempo_sin_registros(client, usuario, hoy_fijo):
+    meso = _de_4_semanas(client, usuario, "2026-07-15")   # día 152
+    a = _actual(client, usuario)
+    assert a["id"] == meso["id"]
+    assert a["terminado"] is True
+    assert a["motivo_fin"] == "tiempo"
+    assert a["ultimo_dia"] == "2026-08-11"                  # día 28
+    assert a["semana_actual"] == 4
+    assert a["semanas_registradas"] == []
+
+
+def test_en_curso(client, usuario, hoy_fijo):
+    _crear(client, usuario, fecha_inicio="2026-12-01")      # día 13 → semana 2 de 12
+    a = _actual(client, usuario)
+    assert (a["terminado"], a["motivo_fin"], a["semana_actual"]) == (False, None, 2)
+    assert a["ultimo_dia"] == "2027-02-22"
+
+
+def test_el_ultimo_dia_sigue_en_curso(client, usuario, hoy_fijo):
+    _de_4_semanas(client, usuario, "2026-11-16")            # 16-11 + 27 días = 13-12
+    a = _actual(client, usuario)
+    assert (a["terminado"], a["ultimo_dia"], a["semana_actual"]) == (False, HOY, 4)
+
+
+def test_terminado_al_registrar_todas_las_semanas(client, usuario, hoy_fijo):
+    meso = _de_4_semanas(client, usuario, "2026-11-20")     # semana 4, en curso
+    for s in (1, 2, 3, 4):
+        assert _registrar(client, usuario, meso["id"], s).status_code == 200
+    a = _actual(client, usuario)
+    assert (a["terminado"], a["motivo_fin"]) == (True, "registros")
+    assert a["semanas_registradas"] == [1, 2, 3, 4]
+
+
+def test_una_semana_registrada_dos_veces_cuenta_una(client, usuario, hoy_fijo):
+    meso = _de_4_semanas(client, usuario, "2026-11-20")
+    for s in (1, 1, 2, 3):
+        _registrar(client, usuario, meso["id"], s)
+    a = _actual(client, usuario)
+    assert a["semanas_registradas"] == [1, 2, 3]
+    assert a["terminado"] is False
+
+
+def test_misma_fecha_de_inicio_gana_el_mas_reciente(client, usuario, hoy_fijo):
+    viejo = _crear(client, usuario, fecha_inicio=HOY).json()
+    nuevo = _crear(client, usuario, fecha_inicio=HOY, meta="Fuerza").json()
+    assert nuevo["id"] > viejo["id"]
+    assert _actual(client, usuario)["id"] == nuevo["id"]
+
+
+def test_crear_otro_deja_el_anterior_como_historial(client, usuario, hoy_fijo):
+    viejo = _de_4_semanas(client, usuario, "2026-07-15")
+    nuevo = _crear(client, usuario, fecha_inicio=HOY).json()
+    assert _actual(client, usuario)["id"] == nuevo["id"]
+    ids = [m["id"] for m in client.get("/mesociclos/", headers=_h(usuario)).json()]
+    assert viejo["id"] in ids
+
+
+def test_registrar_una_semana_atrasada_mientras_esta_en_curso(client, usuario, hoy_fijo):
+    meso = _crear(client, usuario, fecha_inicio="2026-11-29").json()   # semana 3
+    r = _registrar(client, usuario, meso["id"], 1)
+    assert r.status_code == 200, r.text
+    assert r.json()["semanas_registradas"] == [1]
+
+
+def test_no_se_registra_en_un_ciclo_terminado(client, usuario, hoy_fijo):
+    meso = _de_4_semanas(client, usuario, "2026-07-15")
+    r = _registrar(client, usuario, meso["id"], 2)
+    assert r.status_code == 409, r.text
+    assert "terminó el 11-08-2026" in _mensajes(r)
+    assert _actual(client, usuario)["historial_medidas"] == []

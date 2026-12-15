@@ -4,7 +4,7 @@ import { Check, Plus, TrendingUp, X, ChevronDown, ChevronUp, Lock, ChevronRight,
 import CuerpoDorfinPage from '@/pages/CuerpoDorfinPage'
 import { useMesocicloActivo, useCreateMesociclo, useAgregarMedidas, useGrasaSincronizada } from '@/lib/hooks'
 import { Skeleton, PageHeader } from '@/components/shared'
-import { differenceInDays, differenceInWeeks, parseISO, format } from 'date-fns'
+import { parseISO, format } from 'date-fns'
 import { es } from 'date-fns/locale'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useIsRestoring } from '@tanstack/react-query'
@@ -13,6 +13,8 @@ import { useAuthStore } from '@/lib/stores/authStore'
 import { useSinConexion, exigirConexion } from '@/lib/red'
 import { fechaLocal } from '@/lib/sync/cola'
 import { mensajeDelServidor } from '@/lib/api/errores'
+import { confirmar } from '@/lib/confirmacion'
+import { estadoMesociclo, proximaMedicion, textoProximaMedicion, DIAS_POR_SEMANA } from '@/lib/mesociclo'
 import toast from 'react-hot-toast'
 import { calcularGrasaCorporal, validarMedidas, type MedidasCorporales } from '@/lib/bodyfat'
 import { CampoMedidaUnificado, ModalAyudaMedida, GRUPOS_MEDIDAS, CAMPOS_OBLIGATORIOS } from '@/components/medidas'
@@ -658,15 +660,23 @@ export default function MesocicloPage() {
     frecuencia_medidas: 'semanal', peso_inicial: '',
   })
 
-  const duracionSemanas = meso?.duracion_semanas ?? 12
+  // Estado en el día del teléfono: termina por tiempo o al registrar todas las semanas, lo que
+  // llegue antes (docs/arquitectura/mesociclo-ciclo-de-vida.md, D1). Antes, la semana se quedaba en
+  // la última aunque el ciclo hubiera terminado hace meses, y solo terminaba al registrarlo todo.
+  const hoy             = fechaLocal()
+  const estadoMeso      = useMemo(() => meso ? estadoMesociclo(meso, hoy) : null, [meso, hoy])
+  const duracionSemanas = estadoMeso?.duracion ?? 12
   const fechaInicio     = useMemo(() => meso ? parseISO(meso.fecha_inicio) : new Date(), [meso])
-  const diasDesdeInicio = useMemo(() => meso ? differenceInDays(new Date(), fechaInicio) : 0, [meso, fechaInicio])
-  const currentWeek     = useMemo(() => meso ? Math.min(differenceInWeeks(new Date(), fechaInicio) + 1, duracionSemanas) : 0, [meso, fechaInicio, duracionSemanas])
+  const diasDesdeInicio = estadoMeso?.diasDesdeInicio ?? 0
+  const currentWeek     = estadoMeso?.semanaActual ?? 0
   const totalMeses      = Math.ceil(duracionSemanas / SEMANAS_POR_MES)
   const currentMes      = Math.ceil(currentWeek / SEMANAS_POR_MES)
-  const semanasRegistradas = meso?.historial_medidas?.length ?? 0
+  const semanasRegistradas = estadoMeso?.semanasRegistradas.size ?? 0
   const progress        = Math.round((semanasRegistradas / duracionSemanas) * 100)
-  const cicloTerminado  = progress >= 100
+  const cicloTerminado  = estadoMeso?.terminado ?? false
+  const enCurso         = !!estadoMeso && !estadoMeso.terminado
+  const ultimoDia       = estadoMeso ? format(parseISO(estadoMeso.ultimoDia), 'd MMM', { locale: es }) : ''
+  const textoProxima    = meso && estadoMeso ? textoProximaMedicion(proximaMedicion(meso, estadoMeso)) : null
 
   const semanasDelMes = useMemo(() => {
     const inicio = (currentMes - 1) * SEMANAS_POR_MES + 1
@@ -737,11 +747,27 @@ export default function MesocicloPage() {
   }, [meso])
 
   // La semana N empieza el día 7·(N−1), igual que «Sem N» (antes se abría cada 5 días:
-  // docs/arquitectura/mesociclo.md, 1.4).
-  const DIAS_POR_SEMANA = 7
-
+  // docs/arquitectura/mesociclo.md, 1.4). Atrasadas, solo con el ciclo en curso (D2).
   function puedeRegistrarSemana(semana: number): boolean {
-    return diasDesdeInicio >= (semana - 1) * DIAS_POR_SEMANA
+    return enCurso && diasDesdeInicio >= (semana - 1) * DIAS_POR_SEMANA
+  }
+
+  /** Ya pasó (o el ciclo terminó) y no tiene medidas. */
+  function sinRegistrar(semana: number, tieneSnap: boolean): boolean {
+    return !tieneSnap && (cicloTerminado || semana < currentWeek)
+  }
+
+  async function empezarOtro() {
+    if (!meso || !estadoMeso) return
+    const ok = await confirmar({
+      titulo: 'NUEVO MESOCICLO',
+      texto: `Tu mesociclo de ${meso.meta} va por la semana ${currentWeek} de ${duracionSemanas}. `
+        + 'Si empiezas otro, este queda como historial, con sus medidas.',
+      accion: 'Empezar otro',
+      tono: 'normal',
+    })
+    // El aviso deja la app viva: se vuelve a comprobar la red después (dialogos-confirmacion.md, 4.2).
+    if (ok) conRed(() => setShowCreate(true))()
   }
 
   function diasParaDesbloquear(semana: number): number {
@@ -854,9 +880,10 @@ export default function MesocicloPage() {
           {semanas.map((semana, i) => {
             const snap       = meso?.historial_medidas?.find(h => h.semana === semana)
             const tieneSnap  = !!snap
-            const esCurrent  = semana === currentWeek
+            const esCurrent  = enCurso && semana === currentWeek
             const puede      = !bloqueadas && puedeRegistrarSemana(semana)
-            const diasFaltan = !bloqueadas && !tieneSnap && !puede ? diasParaDesbloquear(semana) : 0
+            const faltante   = !bloqueadas && sinRegistrar(semana, tieneSnap)
+            const diasFaltan = enCurso && !bloqueadas && !tieneSnap && !puede ? diasParaDesbloquear(semana) : 0
             return (
               <div key={semana} className="flex flex-col items-center flex-1">
                 <motion.button
@@ -864,12 +891,14 @@ export default function MesocicloPage() {
                   animate={{ scale: esCurrent && puede ? 1.12 : 1, opacity: 1 }}
                   transition={{ delay: i * 0.06 }}
                   onClick={() => !bloqueadas && abrirSemana(semana)}
-                  disabled={bloqueadas || (!tieneSnap && !puede && semana !== 1)}
+                  disabled={bloqueadas || (!tieneSnap && !puede)}
                   className={`relative flex flex-col items-center justify-center rounded-full border-[3px] transition-all active:scale-95
                     ${esCurrent && puede
                       ? 'w-[72px] h-[72px] border-dorfin-green bg-dorfin-green shadow-glow'
                       : tieneSnap
                       ? 'w-[60px] h-[60px] border-dorfin-green bg-dorfin-green/15'
+                      : faltante
+                      ? `w-[60px] h-[60px] border-dashed border-amber-400/70 bg-dorfin-surface ${puede ? '' : 'cursor-not-allowed'}`
                       : puede
                       ? 'w-[60px] h-[60px] border-dorfin-border bg-dorfin-surface'
                       : 'w-[60px] h-[60px] border-dorfin-border/30 bg-dorfin-surface/30 opacity-50'
@@ -880,7 +909,7 @@ export default function MesocicloPage() {
                       <Check size={10} className="text-dorfin-bg" />
                     </div>
                   )}
-                  {!tieneSnap && !puede && semana > 1 && !bloqueadas && (
+                  {!tieneSnap && !puede && !faltante && semana > 1 && !bloqueadas && (
                     <Lock size={12} className="text-dorfin-apagado mb-0.5" />
                   )}
                   <span className={`text-[8px] font-semibold tracking-widest uppercase leading-none
@@ -892,6 +921,9 @@ export default function MesocicloPage() {
                     ${tieneSnap ? 'text-dorfin-green' : esCurrent && puede ? 'text-dorfin-bg' : 'text-dorfin-faint'}`}>
                     {semana}
                   </span>
+                  {faltante && (
+                    <span className="text-[8px] text-amber-400 leading-none mt-0.5 whitespace-nowrap">Sin registrar</span>
+                  )}
                   {diasFaltan > 0 && (
                     <span className="text-[8px] text-dorfin-faint leading-none mt-0.5">En {diasFaltan}d</span>
                   )}
@@ -946,11 +978,30 @@ export default function MesocicloPage() {
               <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}
                 className="card p-5 border-dorfin-green/50 bg-dorfin-green/5 text-center">
                 <Trophy size={32} className="text-dorfin-green mx-auto mb-2" />
-                <p className="font-display text-2xl text-dorfin-green">¡CICLO COMPLETADO!</p>
-                <p className="text-dorfin-muted text-sm mt-1 mb-4">Terminaste {duracionSemanas} semanas de {meso.meta}</p>
-                <button onClick={() => { setNuevaMeta(meso.meta ?? ''); setShowFinCiclo(true) }} className="btn-primary w-full">
-                  ¿Qué sigue?
+                {estadoMeso?.motivoFin === 'registros' ? (
+                  <>
+                    <p className="font-display text-2xl text-dorfin-green">¡CICLO COMPLETADO!</p>
+                    <p className="text-dorfin-muted text-sm mt-1 mb-4">Terminaste {duracionSemanas} semanas de {meso.meta}</p>
+                  </>
+                ) : (
+                  <>
+                    <p className="font-display text-2xl text-dorfin-green">MESOCICLO TERMINADO</p>
+                    <p className="text-dorfin-muted text-sm mt-1 mb-4">
+                      Terminó el {ultimoDia} con {semanasRegistradas} de {duracionSemanas} semanas registradas
+                    </p>
+                  </>
+                )}
+                <button onClick={conRed(() => setShowCreate(true))} className="btn-primary w-full flex items-center justify-center gap-2">
+                  <Plus size={16} /> Nuevo mesociclo
                 </button>
+                {/* Extender solo al completarlo: terminado por tiempo, las semanas nuevas también
+                    estarían en el pasado (mesociclo-ciclo-de-vida.md, 1.2). */}
+                {estadoMeso?.motivoFin === 'registros' && (
+                  <button onClick={() => { setNuevaMeta(meso.meta ?? ''); setShowFinCiclo(true) }}
+                    className="w-full mt-2 py-2.5 rounded-xl text-dorfin-muted text-sm border border-dorfin-border">
+                    Extender este mesociclo
+                  </button>
+                )}
               </motion.div>
             )}
 
@@ -968,10 +1019,17 @@ export default function MesocicloPage() {
                     <span className="text-dorfin-border">•</span>
                     <span className="text-dorfin-faint text-[11px]">Duración: {duracionSemanas} semanas</span>
                   </div>
+                  <p className="text-dorfin-faint text-[11px] mt-1">
+                    {cicloTerminado
+                      ? `Terminó el ${ultimoDia} · ${semanasRegistradas} de ${duracionSemanas} semanas registradas`
+                      : meso.frecuencia_medidas === 'mensual'
+                      ? 'Medidas: mensual'
+                      : `Medidas: semanal${textoProxima ? ` · ${textoProxima}` : ''}`}
+                  </p>
                 </div>
                 <div className="flex items-center gap-1.5 bg-dorfin-green/10 border border-dorfin-green/30 rounded-xl px-3 py-2 mt-1">
                   <TrendingUp size={13} className="text-dorfin-green" />
-                  <span className="text-dorfin-green text-xs font-semibold">Sem {currentWeek} • Mes {currentMes}</span>
+                  <span className="text-dorfin-green text-xs font-semibold">{enCurso ? `Sem ${currentWeek} • Mes ${currentMes}` : 'Terminado'}</span>
                 </div>
               </div>
 
@@ -999,14 +1057,22 @@ export default function MesocicloPage() {
               </div>
             </div>
 
-            {/* Mes actual */}
-            {!cicloTerminado && (
-              <div className="card p-5">
-                <h3 className="text-dorfin-text text-sm font-semibold uppercase tracking-widest mb-0.5">Mes {currentMes} — Progresión</h3>
-                <p className="text-dorfin-faint text-[11px] mb-5">Toca una semana para registrar medidas</p>
-                {renderSemanas(semanasDelMes)}
-              </div>
+            {/* Con el ciclo en curso, empezar otro pide confirmación (D3: el actual queda como historial). */}
+            {enCurso && (
+              <button onClick={conRed(empezarOtro)}
+                className={`w-full py-2 text-dorfin-muted text-xs underline underline-offset-4 ${sinConexion ? 'opacity-50' : ''}`}>
+                Empezar otro mesociclo
+              </button>
             )}
+
+            {/* Mes actual (también con el ciclo terminado: las semanas siguen a la vista) */}
+            <div className="card p-5">
+              <h3 className="text-dorfin-text text-sm font-semibold uppercase tracking-widest mb-0.5">Mes {currentMes} — Progresión</h3>
+              <p className="text-dorfin-faint text-[11px] mb-5">
+                {enCurso ? 'Toca una semana para registrar medidas' : 'Ciclo terminado: toca una semana registrada para ver sus medidas'}
+              </p>
+              {renderSemanas(semanasDelMes)}
+            </div>
 
             {/* ── CUERPO DE DORFIN — Dashboard compacto ── */}
             <AnimatePresence>
@@ -1165,6 +1231,11 @@ export default function MesocicloPage() {
                   <h2 className="text-dorfin-text font-display text-2xl">Nuevo mesociclo</h2>
                   <button onClick={() => setShowCreate(false)}><X size={20} className="text-dorfin-muted" /></button>
                 </div>
+                {meso && (
+                  <p className="text-dorfin-faint text-xs -mt-3 mb-5">
+                    Tu mesociclo de {meso.meta} queda como historial, con sus medidas.
+                  </p>
+                )}
                 <div className="space-y-5">
                   <div>
                     <p className="text-dorfin-muted text-xs uppercase tracking-widest mb-3">¿Cuál es tu objetivo?</p>

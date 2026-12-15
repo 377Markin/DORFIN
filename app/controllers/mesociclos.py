@@ -10,15 +10,22 @@ from app.schemas.training import (
 from app.models.mesociclo import Mesociclo
 from app.utils.deps import get_db, get_current_user
 from app.utils.zona_horaria import hoy_usuario
+from app.utils.mesociclo_estado import estado_mesociclo
 from app.models.user import User
 
 router = APIRouter(prefix="/mesociclos", tags=["Mesociclos"])
+
+
+def _respuesta(meso: Mesociclo, hoy: date) -> dict:
+    """El mesociclo con su estado en el «hoy» del usuario (mesociclo-ciclo-de-vida.md, 4)."""
+    return {**meso.to_dict(), **estado_mesociclo(meso, hoy)}
 
 
 @router.get("/", response_model=List[MesocicloResponse])
 def list_mesociclos(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    hoy: date = Depends(hoy_usuario),
 ):
     items = (
         db.query(Mesociclo)
@@ -26,7 +33,7 @@ def list_mesociclos(
         .order_by(Mesociclo.fecha_inicio.desc())
         .all()
     )
-    return [m.to_dict() for m in items]
+    return [_respuesta(m, hoy) for m in items]
 
 
 @router.post("/", response_model=MesocicloResponse, status_code=201)
@@ -34,6 +41,7 @@ def create_mesociclo(
     body: MesocicloCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    hoy: date = Depends(hoy_usuario),
 ):
     meso = Mesociclo(
         usuario_id=current_user.id,
@@ -47,24 +55,27 @@ def create_mesociclo(
     db.add(meso)
     db.commit()
     db.refresh(meso)
-    return meso.to_dict()
+    return _respuesta(meso, hoy)
 
 
 @router.get("/activo", response_model=MesocicloResponse)
 def get_active_mesociclo(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    hoy: date = Depends(hoy_usuario),
 ):
-    """Retorna el mesociclo más reciente del usuario."""
+    """El mesociclo más reciente del usuario, aunque haya terminado: su estado va en la respuesta
+    (terminado, motivo_fin…). Con la misma fecha de inicio gana el último creado (D3: crear otro deja
+    el anterior como historial)."""
     meso = (
         db.query(Mesociclo)
         .filter(Mesociclo.usuario_id == current_user.id)
-        .order_by(Mesociclo.fecha_inicio.desc())
+        .order_by(Mesociclo.fecha_inicio.desc(), Mesociclo.id.desc())
         .first()
     )
     if not meso:
         raise HTTPException(status_code=404, detail="No hay mesociclos activos")
-    return meso.to_dict()
+    return _respuesta(meso, hoy)
 
 
 @router.get("/{meso_id}", response_model=MesocicloResponse)
@@ -72,6 +83,7 @@ def get_mesociclo(
     meso_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    hoy: date = Depends(hoy_usuario),
 ):
     meso = (
         db.query(Mesociclo)
@@ -80,7 +92,7 @@ def get_mesociclo(
     )
     if not meso:
         raise HTTPException(status_code=404, detail="Mesociclo no encontrado")
-    return meso.to_dict()
+    return _respuesta(meso, hoy)
 
 @router.post("/{meso_id}/medidas", response_model=MesocicloResponse)
 def agregar_medidas(
@@ -98,6 +110,14 @@ def agregar_medidas(
     )
     if not meso:
         raise HTTPException(status_code=404, detail="Mesociclo no encontrado")
+    # D2: semanas atrasadas solo mientras el ciclo está en curso; terminado, su historial no cambia.
+    estado = estado_mesociclo(meso, hoy)
+    if estado["terminado"]:
+        ultimo = date.fromisoformat(estado["ultimo_dia"]).strftime("%d-%m-%Y")
+        mensaje = ("Este mesociclo ya tiene todas sus semanas registradas."
+                   if estado["motivo_fin"] == "registros"
+                   else f"Este mesociclo terminó el {ultimo}: ya no se pueden registrar semanas.")
+        raise HTTPException(status_code=409, detail=mensaje)
 
     snapshot = {
         "fecha": str(hoy),  # fecha del usuario, no la del servidor (UTC)
@@ -110,7 +130,7 @@ def agregar_medidas(
     meso.historial_medidas = historial
     db.commit()
     db.refresh(meso)
-    return meso.to_dict()
+    return _respuesta(meso, hoy)
 
 @router.put("/{meso_id}", response_model=MesocicloResponse)
 def update_mesociclo(
@@ -118,6 +138,7 @@ def update_mesociclo(
     body: MesocicloUpdate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    hoy: date = Depends(hoy_usuario),
 ):
     meso = (
         db.query(Mesociclo)
@@ -142,7 +163,7 @@ def update_mesociclo(
     meso.frecuencia_medidas = frecuencia
     db.commit()
     db.refresh(meso)
-    return meso.to_dict()
+    return _respuesta(meso, hoy)
 
 @router.post("/{meso_id}/extender", response_model=MesocicloResponse)
 def extender_mesociclo(
@@ -150,6 +171,7 @@ def extender_mesociclo(
     body: MesocicloExtender,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    hoy: date = Depends(hoy_usuario),
 ):
     """Extiende el mesociclo actual con más semanas y/o cambia el objetivo."""
     meso = (
@@ -164,4 +186,4 @@ def extender_mesociclo(
     meso.meta = body.meta or meso.meta
     db.commit()
     db.refresh(meso)
-    return meso.to_dict()
+    return _respuesta(meso, hoy)
