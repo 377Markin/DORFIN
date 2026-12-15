@@ -517,3 +517,29 @@ Cambios respecto a lo propuesto:
 4. Tras el 409, la PWA sigue mostrando «Error al guardar medidas». El mensaje del servidor llega en
    B1 (M4). La pantalla no deja llegar a ese caso: las semanas de un ciclo terminado están
    desactivadas.
+
+### 11.1 Pendientes que deja el PR A (anotados el 15-12-2026)
+
+Solo anotados; se deciden o resuelven en B1/B2 o aparte.
+
+1. **`POST /mesociclos/{id}/extender` no comprueba en el servidor si el ciclo terminó por tiempo.** Hoy
+   solo la PWA oculta «Extender» en ese caso (sección 11, punto 2), pero una petición directa lo
+   extiende igual, y las semanas nuevas quedarían en el pasado. **Decidir en B1/B2** si el servidor
+   responde 409 con mensaje, como `POST /medidas` (D2).
+2. **`POST /mesociclos/{id}/medidas` no valida `semana`.** Acepta cualquier número (fuera de
+   `1…duración` o futuro), y sin `semana` usa 1 (`body.get("semana", 1)`). **Se resuelve en B2 con D9**:
+   la semana se calcula con la fecha local de la medición y el servidor la comprueba (1…duración y no
+   posterior a la de esa fecha).
+3. **La regla de estado está duplicada** en Python (`app/utils/mesociclo_estado.py`) y TypeScript
+   (`src/lib/mesociclo.ts`). Si una cambia y la otra no, la pantalla y el servidor dejan de coincidir:
+   por ejemplo, la PWA ofrece registrar una semana y el servidor responde 409. Opciones:
+   - **Tabla de casos compartida:** un JSON en el repositorio (inicio, duración, semanas registradas, hoy
+     → terminado, motivo, último día, semana actual) que recorren `tests/test_mesociclo.py` y una prueba
+     de vitest. Si una implementación cambia sin la otra, falla el CI.
+   - **Aceptar el riesgo:** es una regla pequeña y las dos tienen pruebas con los mismos casos.
+
+   Propuesta: la tabla compartida, en B1 o en un PR pequeño aparte. Pendiente de tu decisión.
+
+Nota de proceso: la descripción del PR A mencionaba «Closes #49» al hablar de B2, y GitHub cerró #49
+al fusionarlo. Se reabrió. En las descripciones, la palabra clave de cierre solo aparece cuando de
+verdad debe cerrar la incidencia.
