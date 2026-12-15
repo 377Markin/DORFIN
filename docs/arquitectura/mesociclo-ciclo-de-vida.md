@@ -490,3 +490,30 @@ teléfono y del servidor. Lleva su fecha («Medido el 13 dic») y la mini gráfi
 11. **D11 — Peso:** el de la medición para el cálculo, sin escribir en `users.peso` (entero: P3). ¿De
     acuerdo?
 12. **D12 — PR B en dos (B1 y B2)**, con «Closes #49» en B2, y **antes de #37**.
+
+---
+
+## 11. PR A implementado (rama `fix/mesociclo-ciclo-de-vida`, «Refs #49»)
+
+- **Servidor** (`app/utils/mesociclo_estado.py`, `app/controllers/mesociclos.py`): todas las respuestas
+  de `/mesociclos` añaden `terminado`, `motivo_fin` (`"tiempo"`, `"registros"` o nulo), `ultimo_dia`,
+  `semana_actual` y `semanas_registradas` (semanas distintas), calculados con `hoy_usuario`. `/activo`
+  desempata por `id`. `POST /medidas` en un ciclo terminado → **409** con mensaje (D2). Sin esquema
+  nuevo.
+- **PWA** (`src/lib/mesociclo.ts`, `MesocicloPage.tsx`): la misma regla, calculada **siempre** con
+  `fechaLocal()`. Los círculos tienen el estado «Sin registrar». Terminado: «Nuevo mesociclo». En curso:
+  «Empezar otro mesociclo» con confirmación. «Medidas: semanal · Próxima: …» (D4).
+
+Cambios respecto a lo propuesto:
+1. **La PWA no lee los campos calculados del servidor**: los calcula ella. Sin conexión tendría que
+   recalcularlos igualmente (la copia guardada es de otro día), y así hay una sola regla en la pantalla.
+   Como `src/types` no cambia, **no se sube `VERSION_CACHE`**: la copia guardada sigue siendo válida y
+   la primera apertura sin red después de publicar no se queda vacía (sección 4).
+2. **«Extender» solo con el ciclo completado** (`motivo_fin = "registros"`). Terminado por tiempo,
+   extender no sirve: la fecha de inicio no cambia y las semanas nuevas también estarían en el pasado
+   (1.2). Solo se ofrece «Nuevo mesociclo».
+3. El campo se llama `ultimo_dia` (último día del ciclo, `inicio + 7·duración − 1`) en lugar de
+   `fecha_fin_prevista` (el día siguiente): es la fecha que se muestra («Terminó el 11 ago»).
+4. Tras el 409, la PWA sigue mostrando «Error al guardar medidas». El mensaje del servidor llega en
+   B1 (M4). La pantalla no deja llegar a ese caso: las semanas de un ciclo terminado están
+   desactivadas.
