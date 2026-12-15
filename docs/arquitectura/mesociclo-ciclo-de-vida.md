@@ -526,6 +526,8 @@ Solo anotados; se deciden o resuelven en B1/B2 o aparte.
    solo la PWA oculta «Extender» en ese caso (sección 11, punto 2), pero una petición directa lo
    extiende igual, y las semanas nuevas quedarían en el pasado. **Decidir en B1/B2** si el servidor
    responde 409 con mensaje, como `POST /medidas` (D2).
+   **Resuelto en B1:** 409 con mensaje si terminó por tiempo; completado al registrarlo todo, se sigue
+   extendiendo.
 2. **`POST /mesociclos/{id}/medidas` no valida `semana`.** Acepta cualquier número (fuera de
    `1…duración` o futuro), y sin `semana` usa 1 (`body.get("semana", 1)`). **Se resuelve en B2 con D9**:
    la semana se calcula con la fecha local de la medición y el servidor la comprueba (1…duración y no
@@ -543,3 +545,30 @@ Solo anotados; se deciden o resuelven en B1/B2 o aparte.
 Nota de proceso: la descripción del PR A mencionaba «Closes #49» al hablar de B2, y GitHub cerró #49
 al fusionarlo. Se reabrió. En las descripciones, la palabra clave de cierre solo aparece cuando de
 verdad debe cerrar la incidencia.
+
+### 11.2 B1 implementado (rama `fix/mesociclo-medidas-b1`, «Refs #49»)
+
+Sin cambio de esquema ni de la forma de las respuestas guardadas (no se sube `VERSION_CACHE`).
+
+- **Servidor:** `POST /mesociclos/{id}/extender` responde **409** con mensaje si el ciclo terminó por
+  tiempo (11.1, punto 1).
+- **Tarjeta (D7, sección 9 punto 13):** lee solo `getUltimaMedicion()` (teléfono + servidor) y muestra
+  «Medido el 13 dic». Ya no calcula con las medidas semanales. Sin ninguna medición: «Aún no hay % de
+  grasa» y «Registrar medidas», que abre Cuerpo de DORFIN en la pestaña Medidas. Desaparecen
+  `cuerpoForm`, `resultadoGrasa`, `cuerpoTab` y `handleGuardarGrasa`.
+- **Hoja semanal (D6):** la vista previa y el guardado usan la misma función (`medidasParaGrasa`):
+  - Las 4 obligatorias y el peso salen **solo de esta medición**. Antes, la vista previa completaba las
+    obligatorias con las de la semana anterior y enseñaba un % que luego no se guardaba.
+  - El resto de medidas se completa con la última semana registrada, como antes.
+  - Sin el cálculo, el pie dice por qué: «Sin cuello, cintura, abdomen y cadera no se calcula tu % de
+    grasa (faltan: …)» o «Sin tu altura en el perfil…». El botón cambia a «Guardar sin análisis de
+    grasa» y, al guardar, el aviso de éxito lo repite.
+- **M4:** si guardar la semana falla, se muestra el mensaje del servidor (409, 422).
+- **D11:** en la hoja semanal, el peso escrito basta para calcular aunque el perfil no tenga peso. Cuerpo
+  de DORFIN tiene ahora un campo «Peso de hoy» (vacío = el del perfil). El peso escrito entra en el
+  cálculo, en `mediciones_grasa.peso` y en `medidas.peso_kg`. `users.peso` no se toca. Un `peso_kg`
+  antiguo del formulario guardado no se usa para rellenar ese campo.
+- **9.14:** las medidas previas de la hoja son un valor derivado del mesociclo (`useMemo` sin efectos).
+  Siguen a la respuesta más reciente; antes se fijaban la primera vez. Ya no se acumulan durante la
+  sesión: son las de la última semana registrada.
+- Pruebas: `tests/test_mesociclo.py` (extender) y `dorfin-pwa/src/tests/medidas-b1.test.tsx`.
