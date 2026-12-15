@@ -31,7 +31,7 @@ vi.mock('@/lib/hooks', async (original) => {
   return {
     ...real,
     useMesocicloActivo: () => ({ data: estado.meso, isLoading: false }),
-    useGrasaSincronizada: () => ({ getHistorial: () => [], saveHistorial: () => undefined, saveMedidas: () => undefined }),
+    useGrasaSincronizada: () => ({ getHistorial: () => [], saveHistorial: () => undefined, saveMedidas: () => undefined, getUltimaMedicion: () => null }),
     useStats: () => ({ data: undefined, isLoading: false }),
     useLogout: () => ({ mutate: () => undefined, isPending: false }),
   }
