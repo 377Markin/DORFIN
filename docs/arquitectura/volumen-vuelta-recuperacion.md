@@ -7,7 +7,7 @@ que tenga el mismo ejercicio), respetando un descanso mínimo.
 **Estado:** revisado el 15-12-2026 (hora de Colombia), dos veces. Tras la consulta de 1.2 en Neon
 (el campo `musculo` guarda rangos de repeticiones, no músculos), **la unidad pasa a ser el ejercicio**,
 no el músculo: D1, D2 y D4 cambiadas; P1, P3 y P4 aprobados; P2 invertido. Aprobadas D3, D5, D6, D7,
-D9, D10, D11 y D12. Quedan por confirmar P5 y P6 (sección 8.2). La fase 2 va en dos PR, 2a y 2b
+D9, D10, D11 y D12. P5 y P6 aprobados (sección 8.1). La fase 2 va en dos PR, 2a y 2b
 (sección 9). Diagnóstico leído sobre `main` en `c0601fe` (worktree `docs/ideas-fase1`); sin código, sin
 consultas a Neon por mi parte y sin cambios de esquema.
 
@@ -292,7 +292,7 @@ recuperar». No se arrastra.
 - **Al tocarlo**, `handleEjercicioClick` (`RutinaDetailPage.tsx:197-224`) pasa en `location.state` sus
   series de siempre y, aparte, `extra` = las de recuperación. Hoy `EjercicioPage` toma el total de
   `location.state.series` al empezar (`EjercicioPage.tsx:184`, `:254`) y marca el ejercicio como hecho
-  al llegar a ese total (`allDone`, `:240`). Propuesta (**P5**, pendiente):
+  al llegar a ese total (`allDone`, `:240`). Decidido (**P5**, aprobado):
   - el ejercicio se marca **hecho al terminar sus series propias**, como hoy; completar el día no depende
     de las series de más;
   - después, «+2 series para recuperar» con «Hacer» o «Terminar»; si se hacen, son series normales
@@ -377,18 +377,18 @@ Con su propio documento en `docs/arquitectura/` antes de tocar nada. Incluiría:
 - Después, el déficit y las sugerencias podrían pasar a ser por músculo (la versión anterior de este
   documento).
 
-**Pregunta abierta, sin respuesta tuya todavía: ¿usas `musculo` para las repeticiones a propósito?**
+**CONFIRMADO por ti (15-12-2026): usaste `musculo` para el rango de repeticiones objetivo.**
 
 - `RutinaEjercicio` no tiene ningún campo para el rango de repeticiones objetivo
   (`app/models/rutina_ejercicio.py`: `nombre`, `musculo`, `descripcion`, `series`, `descanso`,
-  `rir_objetivo`).
-- La tarjeta del ejercicio muestra `musculo` delante de las series (`{ej.musculo} · {ej.series} series`,
-  `RutinaDetailPage.tsx:404-406`), así que hoy se ve «6-8 reps · 4 series».
-- **Hipótesis (sin confirmar):** usaste `musculo` para guardar las repeticiones objetivo porque es el
-  campo de texto que la tarjeta muestra junto a las series.
-- **Si se confirma:** un campo propio de repeticiones objetivo sería una mejora aparte, que iría junto
-  con la del músculo real (mismo documento futuro, mismo cambio de esquema y mismo endpoint de edición).
-  Hasta entonces no se toca `musculo`: la fase 2 no lo lee ni lo escribe.
+  `rir_objetivo`). La tarjeta del ejercicio muestra `musculo` delante de las series
+  (`{ej.musculo} · {ej.series} series`, `RutinaDetailPage.tsx:404-406`): por eso se ve
+  «6-8 reps · 4 series».
+- **Incidencia aparte, #55:** un campo propio para el rango de repeticiones objetivo. Al pasar
+  ahí tus rangos, `musculo` queda libre para un músculo real en el futuro (la mejora de esta sección).
+  Tendrá su propio documento, con el cambio de esquema y cómo se aplica en Neon sin perder datos.
+- Orden lógico: primero el rango de repeticiones (mueve tus datos actuales) y después el músculo real.
+- Hasta entonces no se toca `musculo`: la fase 2 no lo lee ni lo escribe.
 
 ---
 
@@ -526,16 +526,16 @@ Frontend:
 - **P4. Alcance de 2a** — **aprobado:** las dos cosas (déficit de la vuelta en curso y series perdidas
   de la anterior), por ejercicio.
 
-### 8.2 Puntos por confirmar
+### 8.2 Aprobados después y confirmaciones
 
-- **P5. Series de más en `EjercicioPage`** (3.5): el ejercicio se marca hecho al terminar sus series
-  propias; las de más se ofrecen después, con «Hacer» o «Terminar», con el RIR de la última serie
-  propia. *Propuesta: sí.* Se decide antes de 2b; no afecta a 2a.
-- **P6. Rutina en curso** (2.1): su objetivo cuenta desde su primera serie de hoy, aunque aún no esté
-  completada. *Propuesta: sí;* sin ella la sugerencia desaparece antes de tiempo. Afecta a 2a.
-- **Pregunta abierta, sin respuesta todavía** (5.1): `rutina_ejercicios` no tiene campo para el rango
-  de repeticiones objetivo; la hipótesis es que usaste `musculo` para eso. Si se confirma, un campo
-  propio de repeticiones sería una mejora aparte, junto con la del músculo real. No bloquea la fase 2.
+- **P5. Series de más en `EjercicioPage`** (3.5) — **aprobado:** el ejercicio se marca hecho al
+  terminar sus series propias; las de más se ofrecen después, con «Hacer» o «Terminar», con el RIR de
+  la última serie propia.
+- **P6. Rutina en curso** (2.1) — **aprobado:** su objetivo cuenta desde su primera serie de hoy,
+  aunque aún no esté completada.
+- **Rango de repeticiones** (5.1) — **CONFIRMADO:** `rutina_ejercicios` no tiene campo para el rango
+  de repeticiones objetivo y usaste `musculo` para eso. Será una incidencia aparte, #55 (campo propio
+  de repeticiones), que además libera `musculo` para un músculo real en el futuro. No bloquea la fase 2.
 
 ---
 
@@ -545,7 +545,7 @@ Una rama y un PR por entrega, commits pequeños, CI en verde y sin fusionar sin 
 
 ### 9.1 PR 2a — déficit por ejercicio en la vuelta y series perdidas en el resumen (sin sugerencias)
 
-- **Requisitos para empezar:** este documento aprobado, con P6.
+- **Requisitos para empezar:** este documento aprobado (P6 ya lo está).
 - **Backend:** cálculo de 2.1–2.3 en `app/services/ciclo.py` (normalización, objetivo con hechas + en
   curso, hecho por nombre, déficit); `volumen.ejercicios` en `GET /ciclo` y en la precarga; ejercicios
   en la foto de `_foto` al cerrar (D7); `series_perdidas` en `_resumen_anterior`.
@@ -558,7 +558,7 @@ Una rama y un PR por entrega, commits pequeños, CI en verde y sin fusionar sin 
 
 ### 9.2 PR 2b — sugerencias (después de fusionar 2a)
 
-- **Requisitos:** 2a fusionado y comprobado en el iPhone; P5 confirmado.
+- **Requisitos:** 2a fusionado y comprobado en el iPhone (P5 ya aprobado).
 - **Backend:** candidatas (3.1), elección (3.2), descanso mínimo (3.3) y tope;
   `volumen.sugerencias`.
 - **Frontend:** «+N para recuperar» en la fila del ejercicio de `C`; `extra` en `location.state`;
