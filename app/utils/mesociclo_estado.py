@@ -1,0 +1,51 @@
+"""Estado de un mesociclo en un día dado (docs/arquitectura/mesociclo-ciclo-de-vida.md, 2 y 4).
+
+Termina por tiempo (pasó su último día) o al registrar todas sus semanas, lo que llegue antes (D1).
+Se calcula con el «hoy» del usuario (hoy_usuario), nunca con date.today(). Sin columnas nuevas:
+la respuesta solo añade campos calculados.
+"""
+from datetime import date, timedelta
+
+DIAS_POR_SEMANA = 7
+DURACION_POR_DEFECTO = 4  # la del modelo (Mesociclo.duracion_semanas)
+
+
+def inicio_de(meso) -> date:
+    return date.fromisoformat(str(meso.fecha_inicio)[:10])
+
+
+def semanas_registradas(meso) -> list[int]:
+    """Semanas distintas con registro, dentro del ciclo: dos registros de la misma semana cuentan uno."""
+    duracion = meso.duracion_semanas or DURACION_POR_DEFECTO
+    semanas = set()
+    for h in meso.historial_medidas or []:
+        try:
+            s = int(h.get("semana"))
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if 1 <= s <= duracion:
+            semanas.add(s)
+    return sorted(semanas)
+
+
+def estado_mesociclo(meso, hoy: date) -> dict:
+    duracion = meso.duracion_semanas or DURACION_POR_DEFECTO
+    inicio = inicio_de(meso)
+    ultimo_dia = inicio + timedelta(days=DIAS_POR_SEMANA * duracion - 1)
+    registradas = semanas_registradas(meso)
+    dias = (hoy - inicio).days
+    semana = max(1, dias // DIAS_POR_SEMANA + 1)
+
+    if len(registradas) >= duracion:
+        motivo = "registros"
+    elif hoy > ultimo_dia:
+        motivo = "tiempo"
+    else:
+        motivo = None
+    return {
+        "terminado": motivo is not None,
+        "motivo_fin": motivo,
+        "ultimo_dia": ultimo_dia.isoformat(),
+        "semana_actual": min(semana, duracion),
+        "semanas_registradas": registradas,
+    }
