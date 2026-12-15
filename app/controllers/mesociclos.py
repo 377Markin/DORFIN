@@ -181,7 +181,14 @@ def extender_mesociclo(
     )
     if not meso:
         raise HTTPException(status_code=404, detail="Mesociclo no encontrado")
-    
+    # Terminado por tiempo, las semanas nuevas también estarían en el pasado: solo queda empezar
+    # otro (mesociclo-ciclo-de-vida.md, 11.1). Completado al registrarlo todo, sí se extiende.
+    estado = estado_mesociclo(meso, hoy)
+    if estado["motivo_fin"] == "tiempo":
+        ultimo = date.fromisoformat(estado["ultimo_dia"]).strftime("%d-%m-%Y")
+        raise HTTPException(status_code=409, detail=(
+            f"Este mesociclo terminó el {ultimo}: ya no se puede extender. Empieza uno nuevo."))
+
     meso.duracion_semanas = (meso.duracion_semanas or 12) + body.semanas_extra
     meso.meta = body.meta or meso.meta
     db.commit()

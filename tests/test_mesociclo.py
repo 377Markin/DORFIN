@@ -256,3 +256,25 @@ def test_no_se_registra_en_un_ciclo_terminado(client, usuario, hoy_fijo):
     assert r.status_code == 409, r.text
     assert "terminó el 11-08-2026" in _mensajes(r)
     assert _actual(client, usuario)["historial_medidas"] == []
+
+
+# ── Extender un ciclo terminado (mesociclo-ciclo-de-vida.md, 11.1, punto 1) ──
+def test_no_se_extiende_un_ciclo_terminado_por_tiempo(client, usuario, hoy_fijo):
+    """Las semanas nuevas también estarían en el pasado: el servidor lo rechaza, como /medidas."""
+    meso = _de_4_semanas(client, usuario, "2026-07-15")
+    r = client.post(f"/mesociclos/{meso['id']}/extender", json={"semanas_extra": 8, "meta": "Fuerza"},
+                    headers=_h(usuario))
+    assert r.status_code == 409, r.text
+    assert "terminó el 11-08-2026" in _mensajes(r)
+    a = _actual(client, usuario)
+    assert (a["duracion_semanas"], a["meta"]) == (4, "Hipertrofia")
+
+
+def test_se_extiende_un_ciclo_completado_por_registros(client, usuario, hoy_fijo):
+    meso = _de_4_semanas(client, usuario, "2026-11-20")
+    for s in (1, 2, 3, 4):
+        assert _registrar(client, usuario, meso["id"], s).status_code == 200
+    r = client.post(f"/mesociclos/{meso['id']}/extender", json={"semanas_extra": 8, "meta": "Fuerza"},
+                    headers=_h(usuario))
+    assert r.status_code == 200, r.text
+    assert (r.json()["duracion_semanas"], r.json()["terminado"]) == (12, False)
