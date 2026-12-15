@@ -1,15 +1,15 @@
 # Volumen por vuelta y recuperación de series perdidas — Fase 1 (diagnóstico)
 
-**Objetivo:** saber, por músculo, cuántas series efectivas faltan en la vuelta actual respecto a lo
-planificado y sugerir dónde recuperarlas en lo que queda de esa misma vuelta, respetando un descanso
-mínimo por músculo.
+**Objetivo:** saber, por ejercicio, cuántas series efectivas faltan en la vuelta actual respecto a lo
+planificado y sugerir dónde recuperarlas en lo que queda de esa misma vuelta (en otra rutina pendiente
+que tenga el mismo ejercicio), respetando un descanso mínimo.
 
-**Estado:** revisado el 15-12-2026 (hora de Colombia). **Aprobadas** D3, D5, D6, D7, D8, D9, D10, D11
-y D12. **D4 cambiada** (sección 3.2: se ofrece el ejercicio que faltó, entero, como extra de una sesión
-pendiente que trabaje ese músculo). **D1 y D2 pendientes** del resultado de la consulta de 1.2 en Neon.
-Quedan por confirmar los puntos P1–P4 de la sección 8.2. La fase 2 va en dos PR, 2a y 2b (sección 9).
-Diagnóstico leído sobre `main` en `c0601fe` (worktree `docs/ideas-fase1`); sin código, sin consultas a
-Neon y sin cambios de esquema.
+**Estado:** revisado el 15-12-2026 (hora de Colombia), dos veces. Tras la consulta de 1.2 en Neon
+(el campo `musculo` guarda rangos de repeticiones, no músculos), **la unidad pasa a ser el ejercicio**,
+no el músculo: D1, D2 y D4 cambiadas; P1, P3 y P4 aprobados; P2 invertido. Aprobadas D3, D5, D6, D7,
+D9, D10, D11 y D12. Quedan por confirmar P5 y P6 (sección 8.2). La fase 2 va en dos PR, 2a y 2b
+(sección 9). Diagnóstico leído sobre `main` en `c0601fe` (worktree `docs/ideas-fase1`); sin código, sin
+consultas a Neon por mi parte y sin cambios de esquema.
 
 **Issue:** #53.
 
@@ -84,7 +84,7 @@ Ver D3.
 
 **No puedo verificar leyendo el código** si tus ejercicios reales tienen `musculo` relleno ni cómo está
 escrito («Pectoral», «pecho», «Pecho superior»…). Consulta de solo lectura para que la ejecutes tú en el
-SQL Editor de Neon si quieres saberlo antes de decidir D1 y D2:
+SQL Editor de Neon si quieres saberlo antes de decidir D1 y D2 (ya ejecutada, ver el resultado debajo):
 
 ```sql
 SELECT r.dia, r.nombre AS rutina, re.id, re.nombre, re.musculo, re.series
@@ -93,7 +93,12 @@ WHERE r.usuario_id = 1
 ORDER BY r.dia, r.id, re.id;
 ```
 
-**¿Hace falta cambio de esquema?** Para un músculo principal por ejercicio y las series objetivo
+**Resultado (15-12-2026, consulta ejecutada por ti en Neon):** en tus 27 ejercicios, `musculo`
+contiene rangos de repeticiones («6-8 reps», «9-12»), no músculos. Ninguno tiene músculo. Por eso la
+fase 2 trabaja **por ejercicio** (D1) y el campo de músculo real queda como mejora futura (5.1).
+
+**¿Hace falta cambio de esquema?** *(Escrito antes del resultado; con D1 por ejercicio, no hace falta.)*
+Para un músculo principal por ejercicio y las series objetivo
 actuales, **no**: ya están las columnas. Haría falta si se quiere (a) músculos secundarios con peso
 (p. ej. 0,5 series), (b) congelar el objetivo por vuelta en una tabla propia, o (c) un `rutina_id` o
 un origen en `training_logs` (eso es #21). Ver sección 5.
@@ -151,7 +156,7 @@ Un día con series pero sin rutina completada ya existe como estado de la tira: 
   ejercicio de rutina. Ver riesgos.
 - **Ejercicios borrados:** sus registros se quedan con `nombre_ejercicio`
   (`rutina_ejercicios.py:84-86`), pero ya no hay fila con `musculo` ni `rutina_id`. Esas series no se
-  pueden atribuir a un músculo.
+  pueden atribuir a un músculo. (Con D1 por ejercicio sí cuentan, por su nombre: 2.2.)
 - **El volumen actual** de Perfil es kg (peso × reps) por semana L–D (`semanas_de_volumen`,
   `training_logs.py:76-94`). No es por vuelta ni por músculo, y no se toca.
 - **Vueltas congeladas:** `vueltas.rutinas` es un JSON de texto con `{rutina_id, nombre, posicion,
@@ -159,57 +164,76 @@ Un día con series pero sin rutina completada ya existe como estado de la tira: 
 
 ---
 
-## 2. Cómo calcular el déficit por músculo
+## 2. Cómo calcular el déficit por ejercicio
 
-Para la vuelta visible `V` (la de `ciclo_actual`):
+**La unidad es el ejercicio** (D1, nueva): un ejercicio es su **nombre normalizado** (D2, nueva):
+minúsculas, sin tildes y sin espacios sobrantes (al principio, al final y repetidos). «Pec deck » y
+«pec deck» son el mismo. El campo `musculo` no se usa en la fase 2 (1.2). El mismo ejercicio puede estar
+en varias rutinas: p. ej. «Elevación lateral en polea» en Empuje y en Brazo, o «Pec deck» en Empuje y
+en Pecho y espalda.
+
+Para la vuelta visible `V` (la de `ciclo_actual`) y un ejercicio `E` (nombre normalizado):
 
 ### 2.1 Objetivo
 
 ```
-objetivo(V, M) = Σ series  de los ejercicios con músculo M
-                 de las rutinas de entreno HECHAS en V
+objetivo(V, E) = Σ series de los rutina_ejercicios con nombre normalizado E
+                 de las rutinas de entreno que CUENTAN en V
 ```
 
-- Solo rutinas **hechas** (o hechas y luego vueltas a hacer el mismo día): una pendiente todavía no
-  tiene déficit; simplemente toca más adelante. Ver D3 para las no hechas.
-- `series` y `musculo` se leen de `rutina_ejercicios` **actuales** (no hay versión por vuelta). Ver D7.
-- `M` normalizado (minúsculas, sin tildes ni espacios sobrantes) si se aprueba D2. Ejercicios sin
-  músculo: fuera, y se listan aparte como «sin músculo» para que los completes (D1, pendiente).
-- Por ejercicio también: `deficit(V, E) = max(0, series de E − series hechas de E en V)`. Es lo que
-  usa la sugerencia (3.2) para saber **qué** ejercicio ofrecer. **Cuánto** se ofrece de un músculo lo
-  limita su déficit de 2.3, que se calcula por músculo: series de más en un ejercicio de `M` sí
-  compensan a otro ejercicio de `M` (D6 solo impide compensar entre músculos o entre vueltas).
+- **Cuentan** las rutinas **hechas** en V y la rutina **en curso**: la que tiene series registradas hoy
+  en V aunque aún no esté completada. Sin la regla de «en curso», al hacer en Brazo sus propias series
+  de Elevación lateral, esas series contarían como hecho sin que su objetivo contara, y el déficit de
+  Empuje parecería recuperado antes de hacer las series de más.
+- Una rutina pendiente sin series hoy no tiene déficit: simplemente toca más adelante. Una rutina
+  `no_hecha` (cierre por repetición) no tiene ventana (D3); sus series se cuentan como perdidas en el
+  resumen (sección 4).
+- `series` se lee de `rutina_ejercicios`: los valores **actuales** en la vuelta abierta y los de la foto
+  congelada en las cerradas (D7, sección 5).
 
 ### 2.2 Hecho
 
 ```
-hecho(V, M) = número de series efectivas registradas en V cuyo ejercicio tiene músculo M
+hecho(V, E) = número de series efectivas registradas en V con nombre_ejercicio normalizado = E
 ```
 
+- Se cuenta **por nombre** (`training_logs.nombre_ejercicio`, que se guarda al registrar,
+  `_get_nombre_ejercicio` en `training_logs.py:24-35`), no por `ejercicio_id`. Así:
+  - las series de un ejercicio borrado siguen contando (conservan el nombre, `rutina_ejercicios.py:84-86`);
+  - el choque de ids de #21 no afecta: un id del catálogo que coincida con uno de rutina no aporta series
+    a otro nombre (D12);
+  - las series de Elevación lateral hechas en Brazo cuentan para el mismo `E` que las de Empuje, que es
+    lo que hace funcionar la recuperación (3.2).
+- Filas sin `nombre_ejercicio` (anteriores a que existiera la columna) no cuentan. Las vueltas existen
+  desde el 13-12-2026 y las series desde entonces llevan nombre; no he comprobado en los datos que no
+  haya ninguna sin él (sección 10).
 - Una fila de `training_logs` = 1 serie si `series = 1` (lo que manda la PWA desde #20). Para filas
   antiguas con `series > 1` o reps «10,8,6», contar `max(series, nº de reps)` como hace
   `volumen_registro` (`training_logs.py:52-62`).
-- **Qué filas son de V:** por `ejercicio_id → rutina_ejercicios.rutina_id` y la `fecha`:
-  - si esa rutina tiene un `dias_completados` vigente en V con esa fecha → de V;
-  - si no (día `a_medias`), → la vuelta cuya `[inicio, fin]` contiene la fecha, o la abierta si es
-    posterior al último cierre.
-  - Hace falta la rutina y no solo la fecha porque el día de un cierre puede tener filas de dos
-    vueltas (`_se_queda_tras_el_cierre`, `ciclo.py:83-90`).
+- **Qué filas son de V:** las de fechas entre el inicio de V y `hasta` (como `fechas_series` en
+  `ciclo_actual`, `ciclo.py:346-355`). Excepción: el día del cierre `completa` puede tener filas de dos
+  vueltas (`_se_queda_tras_el_cierre`, `ciclo.py:83-90`). Ese día, una fila va a la vuelta de la rutina
+  de su `ejercicio_id` (`rutina_ejercicios.rutina_id` → su `dias_completados` de esa fecha); si el id ya
+  no existe, a la vuelta cerrada.
 - `ejercicio_id = 0` (descanso) nunca cuenta.
-- Las series que estén en la cola del teléfono y aún no subidas se suman en el cliente, como ya hace
-  `combinarCiclo()` con los completados.
+- Las series que estén en la cola del teléfono y aún no subidas se suman en el cliente (`cuerpo` de
+  `series_pendientes` + el `nombre` de la cola, `cola.ts:62-71`), como ya hace `combinarCiclo()` con los
+  completados.
 
 ### 2.3 Déficit
 
 ```
-déficit(V, M) = max(0, objetivo(V, M) − hecho(V, M))
+déficit(V, E) = max(0, objetivo(V, E) − hecho(V, E))
 ```
 
-- Las series de más en un músculo **no** generan crédito para otro ni para otra vuelta (D6).
+- Las series de más de un ejercicio **no** generan crédito para otro ejercicio ni para otra vuelta (D6).
+  Dentro del mismo ejercicio sí se suman todas las sesiones de la vuelta (es como funciona la
+  recuperación).
 - Si repites una rutina a medias otro día, las dos sesiones suman: puede quedar `hecho > objetivo`
   (volumen real hecho; no es un error).
-- Ejemplo: Empuje hecha con Press banca (pecho, 4) completo y Aperturas (pecho, 3) con 1 serie →
-  objetivo pecho 7, hecho 5, déficit 2.
+- Ejemplo: Empuje hecha con Elevación lateral en polea (3 series) a 1 serie → objetivo 3, hecho 1,
+  déficit 2. Brazo, pendiente, también tiene Elevación lateral en polea (3): ahí se ofrecen +2 (3.2).
+  Al empezar Brazo: objetivo 3 + 3 = 6; al terminar sus 3 + las 2 de más: hecho 6, déficit 0.
 
 ---
 
@@ -218,103 +242,90 @@ déficit(V, M) = max(0, objetivo(V, M) − hecho(V, M))
 ### 3.1 Candidatas
 
 Las rutinas **pendientes** de la vuelta abierta, en orden desde `siguiente`, de entreno (los descansos
-no). Es exactamente lo que queda de la vuelta. Si la vuelta está cerrada (se ve el día del cierre) no hay
-candidatas.
+no), más la rutina **en curso** (2.1) si aún no está completada. Es exactamente lo que queda de la
+vuelta. Si la vuelta está cerrada (se ve el día del cierre) no hay candidatas.
 
-### 3.2 Qué se ofrece: el ejercicio que faltó, entero, como extra (D4, cambiada el 15-12)
+### 3.2 Dónde se suman las series (D4, reemplazada el 15-12)
 
-Se ofrece **el ejercicio que faltó**, no series de más en los ejercicios de la candidata. Ejemplo:
-Empuje hecha sin los Vuelos laterales (hombro, 3 series) → en Brazo, si trabaja hombro, aparece
-«Vuelos laterales · 3 series» como ejercicio extra de esa sesión.
+**Solo en una rutina pendiente que ya tenga ese mismo ejercicio** (mismo nombre normalizado). Se
+**suman series a ese ejercicio**, sin duplicarlo ni añadir ejercicios. Es el caso principal, no una
+excepción (P2 invertido). Ejemplos de tus rutinas: Elevación lateral en polea (Empuje y Brazo); Pec deck
+(Empuje y Pecho y espalda).
 
-Para cada músculo `M` con déficit (2.3), y cada ejercicio `E` de `M` con déficit propio (2.1), en el
-orden del ciclo de su rutina `R` y luego en el orden de `E` dentro de `R`:
+Para cada ejercicio `E` con déficit:
 
-1. **Dónde:** la primera candidata `C` (3.1), en orden desde `siguiente`, que **trabaje `M`** (tiene
-   al menos un ejercicio con músculo `M`) y cumpla el descanso mínimo (3.3).
-2. **Qué:** `E` entero, como **ejercicio extra de esa sesión**, con las series que le faltan en la
-   vuelta, su descanso y su `rir_objetivo`. **No se edita `C`** ni ningún ejercicio: `rutina_ejercicios`
-   no cambia y los ejercicios propios de `C` se hacen igual que siempre.
-3. **Cómo se registra:** las series del extra llevan el `ejercicio_id` de `E` (no de `C`). Así cuentan
-   como hecho de `M` en 2.2 y «la última vez» es la de `E`. Como `R` no tiene `dias_completados` en esa
-   fecha, la fila va a la vuelta por su rango de fechas (2.2, segundo caso): la abierta.
-4. **Si ninguna candidata trabaja `M`:** se pierde (3.4). Nunca se ofrece en una rutina que no trabaje
-   `M`.
+1. **Dónde:** la primera candidata `C` (3.1), en orden desde `siguiente`, que **tenga `E`** y cumpla el
+   descanso mínimo (3.3).
+2. **Cuánto:** `min(déficit(V, E), 3)`: tope de **+3 series por ejercicio y sesión** (P1, aprobado;
+   sustituye al tope por músculo). Tus ejercicios tienen como mucho 4 series.
+3. **Si queda déficit** después del tope, el resto se ofrece en la siguiente candidata que tenga `E`.
+4. **Si ninguna candidata tiene `E`:** se pierde (3.4). Nunca se añade `E` a una rutina que no lo
+   tiene.
+5. **Cómo se registra:** son series del ejercicio `E` de `C`, con su `ejercicio_id` y su nombre: cuentan
+   en 2.2 por el nombre. `rutina_ejercicios` no cambia.
+6. Si `C` tiene `E` dos veces (mismo nombre normalizado, dos filas), las series se suman a la primera.
 
-**Topes (D8, aprobada: +2 series por ejercicio y +3 por músculo en una sesión).** Con el cambio de D4
-ya no se suman series a ejercicios existentes, y «el ejercicio entero» choca con «+2 por ejercicio»
-cuando a `E` le faltan 3 series. Propuesta, pendiente de confirmar (**P1**, sección 8.2):
+### 3.3 Descanso mínimo por ejercicio
 
-- El extra lleva **todas** las series que le faltan a `E`, sin el tope de +2 por ejercicio.
-- Se mantiene el tope de **+3 series de `M` por sesión**, sumando todos los extras de `M` en `C`.
-- Un extra se ofrece entero o pasa entero a la siguiente candidata que trabaje `M`. Solo si a `E` le
-  faltan más de 3 se parte: 3 en esta sesión y el resto en la siguiente candidata.
-- Lo ofrecido de `M` nunca supera el déficit de `M` (2.3). Lo que no quepa en ninguna candidata se
-  pierde.
+Con resolución de un día (1.4); D5 aprobada, ahora por ejercicio:
 
-**Si `C` ya tiene un ejercicio con el mismo nombre normalizado que `E`** (p. ej. Vuelos laterales en
-Empuje y en Brazo): propuesta, pendiente (**P2**): no se ofrece un extra duplicado en `C`; se prueba
-con la siguiente candidata, y si no hay otra, se pierde.
-
-### 3.3 Descanso mínimo por músculo
-
-Con resolución de un día (1.4):
-
-- **Hacia atrás:** días desde la última fecha con series de `M` (servidor + cola) ≥ `descanso_min(M)`.
-  Se comprueba **el día en que abres la rutina**, con fechas reales, no con una estimación.
-- **Hacia delante:** la sesión no debe quedar a menos de `descanso_min(M)` de la siguiente vez que
-  toque `M` según el plan. Como las fechas futuras no se conocen, se estima con «una rutina por día»
-  (los descansos cuentan como un día): distancia = posiciones entre `C` y la próxima rutina con `M`,
-  en esta vuelta o, si no hay, en la siguiente.
-- Valor aprobado (D5): **2 días** para todos los músculos (p. ej. lunes → miércoles),
-  igual para todos al principio; uno por músculo sería configurable más adelante.
+- **Hacia atrás:** días desde la última fecha con series de `E` (servidor + cola) ≥ 2. Se comprueba
+  **el día en que abres la rutina**, con fechas reales, no con una estimación.
+- **Hacia delante:** la sesión no debe quedar a menos de 2 días de la siguiente vez que toque `E`
+  según el plan. Como las fechas futuras no se conocen, se estima con «una rutina por día» (los
+  descansos cuentan como un día): distancia = posiciones entre `C` y la próxima rutina con `E`, en esta
+  vuelta o, si no hay, en la siguiente.
+- Como `C` ya tiene `E` en el plan, el plan ya separa esas sesiones; la comprobación sobre todo evita
+  ofrecer series de más cuando el orden real se ha apretado (p. ej. Empuje ayer y Brazo hoy).
 
 ### 3.4 Si no hay hueco
 
-Ninguna candidata trabaja `M`, ninguna cumple 3.3 o no caben en los topes → **se pierde** (D10,
-sección 4). Queda en el resumen de la vuelta al cerrarse: «Hombro: 3 series sin recuperar
-(Vuelos laterales)». No se arrastra.
+Ninguna candidata tiene `E`, ninguna cumple 3.3 o el déficit no cabe en los topes → **se pierde** (D10,
+sección 4). Queda en el resumen de la vuelta al cerrarse: «Elevación lateral en polea: 2 series sin
+recuperar». No se arrastra.
 
 ### 3.5 Cómo se vería (solo para orientar; la interfaz se diseña en 2b)
 
-- **En el detalle de `C`**, debajo de sus ejercicios, un bloque aparte «Para recuperar»:
-  «Vuelos laterales · 3 series · de Empuje (hombro)». No se mezcla con la lista de `C`.
-- **No cuenta para completar `C`:** el día se completa con los ejercicios propios de `C`
-  (`marcasCompletas`, `RutinaDetailPage.tsx:235-237`), haya o no hecho el extra. Debe seguir así.
-- **Al tocarlo**, se abre `EjercicioPage` con el mismo `location.state` que un ejercicio normal
-  (`handleEjercicioClick`, `RutinaDetailPage.tsx:216-224`), pero con los datos de `E`:
-  `exercise` = `E`, `series` = las que le faltan, `descanso` y `rir_objetivo` de `E`, y `rutinaId` =
-  `C` (para volver al detalle de `C`).
-- **Al terminar**, `volverALaRutina(true)` (`EjercicioPage.tsx:285-286`) manda `ejercicioCompletado: E.id`
-  al detalle de `C`, que hoy lo añade a las marcas de `C` (`RutinaDetailPage.tsx:54-60`). La marca no
-  rompe el completado (`E` no está en la lista de `C`), pero el contador `hechos = completados.length`
-  (`:239`) mostraría «6 de 5». En 2b, la marca de un extra no se guarda en las marcas de `C` (o se
-  filtra al contar).
-- **El ejercicio en curso (#20)** guarda `rutina_id` = `C`; reanudar vuelve a `C`. Sin cambios en
-  `ejercicioEnCurso.ts`.
-- **Sin red:** la precarga ya trae los ejercicios de todas las rutinas y «la última vez» de cada uno
-  (`GET /rutinas/precarga`), así que `E` se puede hacer sin conexión.
-- Es una **sugerencia**: si no haces el extra, el déficit sigue igual y la siguiente candidata que
-  trabaje `M` lo vuelve a ofrecer. No hace falta guardar «aceptada»: lo hecho ya está en
-  `training_logs` y el cálculo de 2.2 lo recoge.
+- **En el detalle de `C`**, en la fila del ejercicio, junto a «3 series»
+  (`RutinaDetailPage.tsx:404-406`): «+2 para recuperar». No hay bloque aparte ni ejercicio nuevo: el
+  contador de ejercicios de `C` no cambia (el problema de «6 de 5» de la versión anterior desaparece).
+- **Al tocarlo**, `handleEjercicioClick` (`RutinaDetailPage.tsx:197-224`) pasa en `location.state` sus
+  series de siempre y, aparte, `extra` = las de recuperación. Hoy `EjercicioPage` toma el total de
+  `location.state.series` al empezar (`EjercicioPage.tsx:184`, `:254`) y marca el ejercicio como hecho
+  al llegar a ese total (`allDone`, `:240`). Propuesta (**P5**, pendiente):
+  - el ejercicio se marca **hecho al terminar sus series propias**, como hoy; completar el día no depende
+    de las series de más;
+  - después, «+2 series para recuperar» con «Hacer» o «Terminar»; si se hacen, son series normales
+    (cola, `id_cliente`, mismo `ejercicio_id`);
+  - `rir_objetivo` de las series de más: el de la última serie propia;
+  - la copia del ejercicio en curso (#20) guarda el `extra` con `total_series`, para reanudarlo igual.
+  Si `extra` se sumara sin más a `series`, el ejercicio no se marcaría hecho hasta hacer también las de
+  más, y saltárselas obligaría a marcarlo a mano.
+- **«La última vez»** ya se busca por nombre (`porNombre` en `resolverUltimaVez`,
+  `src/lib/ultimaVez.ts`), así que la sesión con series de más se ve como una sesión normal de `E`.
+- **Sin red:** la precarga ya trae los ejercicios de todas las rutinas (`GET /rutinas/precarga`) y el
+  servidor manda las sugerencias dentro de `ciclo`; la cola de series se suma en el cliente.
+- Es una **sugerencia**: si no haces las series de más, el déficit sigue y la siguiente candidata que
+  tenga `E` las vuelve a ofrecer. No hace falta guardar «aceptada»: lo hecho ya está en `training_logs`
+  y el cálculo de 2.2 lo recoge.
 
 ---
 
 ## 4. «Lo no recuperado se pierde y no se arrastra» (D10, aprobada)
 
-**Decidido:** se pierde y no se arrastra, con las series perdidas por músculo en el resumen de la
+**Decidido:** se pierde y no se arrastra, con las series perdidas por ejercicio en el resumen de la
 vuelta.
 
 | A favor | En contra |
 |---|---|
-| Coincide con tu definición: la ventana termina donde empieza la vuelta siguiente. | Una vuelta mala (enfermedad, viaje) deja el músculo por debajo de lo planificado sin compensación. |
-| Sin estado que crezca: el déficit de cada vuelta sale de sus propios datos; nada que guardar ni migrar. | Si un músculo solo se trabaja en una rutina por vuelta (p. ej. piernas), no hay otra candidata que lo trabaje y su déficit siempre se perderá (3.2, punto 4). |
+| Coincide con tu definición: la ventana termina donde empieza la vuelta siguiente. | Una vuelta mala (enfermedad, viaje) deja ejercicios por debajo de lo planificado sin compensación. |
+| Sin estado que crezca: el déficit de cada vuelta sale de sus propios datos; nada que guardar ni migrar. | Con D4 solo se recupera un ejercicio que esté en otra rutina: los que solo están en una rutina siempre se pierden. |
 | Evita sesiones infladas: arrastrar suma déficit sobre una vuelta ya completa y empuja hacia volumen basura y peor recuperación. | Se pierde información útil si no se muestra (ver mitigación). |
 | Fácil de probar y de explicar. | — |
 
 **Mitigación (parte de 2a):** el resumen de la vuelta anterior (`_resumen_anterior`,
-`ciclo.py:274-286`, que ya muestra «no hechas» y «no registrados») añade «series perdidas por músculo».
-Así queda constancia sin arrastrarlas.
+`ciclo.py:274-286`, que ya muestra «no hechas» y «no registrados») añade «series perdidas por
+ejercicio», incluidas las de rutinas `no_hecha`. Así queda constancia sin arrastrarlas.
 
 **Alternativas descartadas por ahora:** arrastrar todo (crece sin límite); arrastrar con tope a la
 primera sesión de la vuelta siguiente (más estado y choca con la definición de ventana). Se pueden
@@ -326,10 +337,11 @@ retomar si al usarlo ves que siempre pierdes lo mismo.
 
 **Ningún cambio de esquema en la fase 2 (D11, aprobada).**
 
-- Objetivo y músculo: columnas existentes de `rutina_ejercicios`.
-- Hecho: `training_logs` existentes.
+- Objetivo: `rutina_ejercicios.nombre` y `series`, columnas existentes. `musculo` no se usa.
+- Hecho: `training_logs.nombre_ejercicio` y `fecha`, existentes.
 - Vueltas y rutinas hechas: `vueltas` y `dias_completados` existentes.
 - La sugerencia no se guarda: se calcula al pedirla.
+- La normalización del nombre (D2) se hace al calcular; no se reescribe ningún nombre en Neon.
 
 **Cálculo en el servidor (D9, aprobada)**, como `ciclo_actual`: un campo nuevo `volumen` dentro de
 `GET /ciclo` (y por tanto de la precarga, para tenerlo sin red) y `series_perdidas` dentro de
@@ -337,34 +349,46 @@ retomar si al usarlo ves que siempre pierdes lo mismo.
 `VERSION_CACHE` (`src/lib/cacheConsultas.ts:25`; la prueba de `HUELLA_API` lo recuerda). Forma
 orientativa:
 
-```
-volumen: {
-  musculos: [{ musculo, objetivo, hecho, deficit }],
-  sin_musculo: [{ ejercicio_id, nombre, rutina_id }],
-  sugerencias: [{ rutina_id, ejercicio_id, nombre, musculo, series, de_rutina_id }]   ← solo en 2b
-}
-anterior.series_perdidas: [{ musculo, series, ejercicios: [nombre] }] | null           ← null = sin dato (P3)
-```
+    volumen: {
+      ejercicios: [{ clave, nombre, objetivo, hecho, deficit }],          // clave = nombre normalizado
+      sugerencias: [{ rutina_id, ejercicio_id, clave, extra }]           // solo en 2b
+    }
+    anterior.series_perdidas: [{ clave, nombre, series }] | null        // null = sin dato (P3)
 
-**Congelar el objetivo al cerrar (D7, aprobada, en 2a):** como el resumen de series perdidas (D10) sí
-se hace, al cerrar una vuelta la foto JSON de `vueltas.rutinas` (`_foto`, `ciclo.py:130-134`) añade los
-ejercicios de cada rutina: `{id, nombre, musculo, series}`. Es texto JSON en una columna que ya existe:
-**sin DDL** ni SQL en Neon. La vuelta abierta se sigue calculando con los valores actuales.
+**Congelar el objetivo al cerrar (D7, aprobada, en 2a):** al cerrar una vuelta, la foto JSON de
+`vueltas.rutinas` (`_foto`, `ciclo.py:130-134`) añade los ejercicios de cada rutina: `{id, nombre,
+series}`. Es texto JSON en una columna que ya existe: **sin DDL** ni SQL en Neon. La vuelta abierta se
+sigue calculando con los valores actuales.
 
-- Las vueltas **cerradas antes de 2a** no tienen ejercicios en la foto. Propuesta, pendiente (**P3**):
-  se muestran «sin dato» (`series_perdidas: null`), no se recalculan con los valores actuales.
-- `combinarCiclo()` (`lib/ciclo.ts`) cierra vueltas en el cliente con la cola; su resumen no tendrá
-  foto de ejercicios hasta que responda el servidor. Se muestra «sin dato» mientras tanto.
+- Vueltas **cerradas antes de 2a** (sin ejercicios en la foto): «sin dato» (`series_perdidas: null`),
+  sin recalcular con los valores actuales (**P3, aprobado**).
+- `combinarCiclo()` (`lib/ciclo.ts`) cierra vueltas en el cliente con la cola; su resumen no tiene foto
+  de ejercicios hasta que responda el servidor: «sin dato» mientras tanto.
 
-Fuera de la fase 2, cada una con su decisión:
+### 5.1 Mejora futura, fuera de esta fase: un campo de músculo real
 
-- **Editar series y músculo de un ejercicio sin cambiar su `id`** (`PUT /rutinas/{id}/ejercicios/{eid}`):
-  sin cambio de esquema; hace falta para que rellenar `musculo` no rompa el historial por id.
-- **Lista cerrada de músculos (D2):** se puede validar en el esquema Pydantic y en el formulario sin
-  tocar la columna `String(100)`. Normalizar los valores existentes sería un `UPDATE` en Neon: con
-  respaldo previo y tu aprobación, como en `ciclo-entrenamiento.md` 6.2.
-- **Músculos secundarios:** necesitarían columna o tabla nueva.
-- **«Saltar esta rutina»** (D3): cambiaría las reglas de `ciclo-entrenamiento.md`; documento propio.
+Con su propio documento en `docs/arquitectura/` antes de tocar nada. Incluiría:
+
+- **Cambio de esquema:** un campo de músculo de verdad (y, si se quiere, músculos secundarios), con el
+  SQL para Neon, respaldo previo y tu aprobación.
+- **Endpoint de edición** de un ejercicio de rutina sin cambiar su `id` (hoy solo hay crear y borrar,
+  1.2).
+- **Rellenar tus ejercicios** con su músculo.
+- Después, el déficit y las sugerencias podrían pasar a ser por músculo (la versión anterior de este
+  documento).
+
+**Pregunta abierta, sin respuesta tuya todavía: ¿usas `musculo` para las repeticiones a propósito?**
+
+- `RutinaEjercicio` no tiene ningún campo para el rango de repeticiones objetivo
+  (`app/models/rutina_ejercicio.py`: `nombre`, `musculo`, `descripcion`, `series`, `descanso`,
+  `rir_objetivo`).
+- La tarjeta del ejercicio muestra `musculo` delante de las series (`{ej.musculo} · {ej.series} series`,
+  `RutinaDetailPage.tsx:404-406`), así que hoy se ve «6-8 reps · 4 series».
+- **Hipótesis (sin confirmar):** usaste `musculo` para guardar las repeticiones objetivo porque es el
+  campo de texto que la tarjeta muestra junto a las series.
+- **Si se confirma:** un campo propio de repeticiones objetivo sería una mejora aparte, que iría junto
+  con la del músculo real (mismo documento futuro, mismo cambio de esquema y mismo endpoint de edición).
+  Hasta entonces no se toca `musculo`: la fase 2 no lo lee ni lo escribe.
 
 ---
 
@@ -373,96 +397,101 @@ Fuera de la fase 2, cada una con su decisión:
 Todas con SQLite y un usuario ficticio, o con `vitest`. Cada corrección con su prueba que falla antes y
 pasa después, como pide CLAUDE.md.
 
-### 6.1 PR 2a — déficit por músculo en el resumen de la vuelta
+### 6.1 PR 2a — déficit por ejercicio en la vuelta y series perdidas en el resumen
 
 Backend (`tests/`):
 
 1. Déficit 0 con todas las series hechas; déficit correcto con un ejercicio a medias.
 2. Ejercicio marcado a mano sin series → déficit = sus series objetivo.
-3. Series de más en un ejercicio de `M` compensan a otro de `M`, pero no a otro músculo (D6).
-4. Rutina pendiente no genera déficit; una `no_hecha` tras cierre por repetición no tiene sugerencias y
-   sus series cuentan como perdidas en el resumen (D3).
-5. Atribución de filas el día de un cierre `completa` con un entreno de la vuelta siguiente esa misma
-   fecha (va a la vuelta correcta por rutina + fecha).
-6. Ejercicio sin músculo → en `sin_musculo`, no en el déficit; normalización según D2.
-7. Ejercicio borrado: sus series no se atribuyen a ningún músculo y no rompen el cálculo.
-8. D12: una serie con `ejercicio_id` igual al de un ejercicio de rutina pero con otro `nombre_ejercicio`
-   (caso #21) no cuenta.
-9. `ejercicio_id = 0` nunca cuenta; filas antiguas con `series > 1` o reps «10,8,6» cuentan bien.
-10. Al cerrar una vuelta, la foto de `vueltas.rutinas` incluye los ejercicios con `musculo` y `series`;
+3. Normalización (D2): «Pec deck », «pec  deck» y «Pec Deck» son el mismo ejercicio; «Elevación» y
+   «Elevacion» también.
+4. El mismo ejercicio en dos rutinas: con las dos hechas, objetivo = suma de las dos; series hechas en
+   cualquiera de ellas cuentan para el mismo ejercicio.
+5. Rutina en curso (series hoy, sin completar): su objetivo cuenta desde la primera serie (2.1).
+6. Series de más de un ejercicio no reducen el déficit de otro (D6).
+7. Rutina pendiente sin series hoy no genera déficit; una `no_hecha` tras cierre por repetición cuenta
+   sus series como perdidas en el resumen (D3).
+8. Atribución el día de un cierre `completa` con un entreno de la vuelta siguiente esa misma fecha (va a
+   la vuelta correcta por rutina + fecha).
+9. Ejercicio borrado: sus series siguen contando por nombre; si su rutina ya no lo tiene, no aporta
+   objetivo.
+10. D12 / #21: una serie con un `ejercicio_id` que coincide con el de un ejercicio de rutina pero con
+    otro `nombre_ejercicio` no cuenta para él.
+11. `ejercicio_id = 0` nunca cuenta; filas sin `nombre_ejercicio` no cuentan; filas antiguas con
+    `series > 1` o reps «10,8,6» cuentan bien.
+12. Al cerrar una vuelta, la foto de `vueltas.rutinas` incluye los ejercicios con `nombre` y `series`;
     cambiar después las series de un ejercicio no cambia `series_perdidas` de esa vuelta (D7).
-11. Vuelta cerrada con foto antigua (sin ejercicios) → `series_perdidas: null` (P3).
-12. Una serie subida tarde con fecha de una vuelta cerrada cambia sus `series_perdidas` (se calculan al
+13. Vuelta cerrada con foto antigua (sin ejercicios) → `series_perdidas: null` (P3).
+14. Una serie subida tarde con fecha de una vuelta cerrada cambia sus `series_perdidas` (se calculan al
     leer, no se guardan).
-13. Regresión: `GET /ciclo` y la precarga devuelven lo mismo que hoy más los campos nuevos; sin
-    ejercicios con músculo, `volumen.musculos` vacío.
+15. `musculo` con cualquier valor («6-8 reps») no cambia nada (D1).
+16. Regresión: `GET /ciclo` y la precarga devuelven lo mismo que hoy más los campos nuevos.
 
 Frontend (`vitest`):
 
-14. La cola de series suma al `hecho` antes de subir; al subir no se cuenta dos veces (mismo
-    `id_cliente`).
-15. Sin conexión, con la copia guardada de la precarga, se ve el mismo déficit.
-16. El resumen de la vuelta anterior muestra las series perdidas por músculo, y «sin dato» con `null`.
-17. `VERSION_CACHE` subido (prueba de `HUELLA_API`).
+17. La cola de series suma al `hecho` por nombre normalizado antes de subir; al subir no se cuenta dos
+    veces (mismo `id_cliente`).
+18. Sin conexión, con la copia guardada de la precarga, se ve el mismo déficit.
+19. El resumen muestra el déficit de la vuelta en curso y las series perdidas de la anterior por
+    ejercicio (P4), y «sin dato» con `null`.
+20. `VERSION_CACHE` subido (prueba de `HUELLA_API`).
 
-### 6.2 PR 2b — sugerencias: el ejercicio que faltó como extra
+### 6.2 PR 2b — sugerencias: series de más en el mismo ejercicio de una rutina pendiente
 
 Backend:
 
-18. Empuje hecha sin Vuelos laterales (hombro, 3) y Brazo pendiente con un ejercicio de hombro →
-    sugerencia en Brazo: Vuelos laterales, 3 series, `ejercicio_id` de Vuelos laterales, `de_rutina_id`
-    Empuje.
-19. Ninguna rutina pendiente trabaja hombro → sin sugerencia; el déficit sigue informado y al cerrar la
-    vuelta queda como perdido.
-20. Una pendiente que no trabaja `M` nunca recibe un extra de `M`, aunque sea la siguiente.
-21. Descanso mínimo (D5): candidata descartada si la última serie de `M` fue ayer (`descanso_min = 2`);
-    aceptada a los 2 días; descartada hacia delante si la siguiente rutina con `M` está pegada; la
-    sugerencia pasa a la siguiente candidata que trabaje `M`.
-22. `hoy` con `X-Zona-Horaria`: a las 20:00 de Colombia (01:00 UTC del día siguiente) el descanso
+21. Empuje hecha con Elevación lateral en polea a 1 de 3 y Brazo pendiente con «Elevación lateral en
+    polea » (espacio al final) → sugerencia en Brazo: +2 en su ejercicio (`ejercicio_id` de Brazo).
+22. Ninguna rutina pendiente tiene el ejercicio → sin sugerencia; al cerrar la vuelta queda como
+    perdido.
+23. Una pendiente que no tiene el ejercicio nunca recibe series de más, aunque sea la siguiente.
+24. Tope (P1): déficit de 4 → +3 en la primera candidata que lo tiene y +1 en la siguiente; si no hay
+    siguiente, 1 se pierde.
+25. Descanso mínimo (D5): candidata descartada si la última serie del ejercicio fue ayer; aceptada a los
+    2 días; descartada hacia delante si la siguiente rutina con el ejercicio está pegada; pasa a la
+    siguiente candidata.
+26. `hoy` con `X-Zona-Horaria`: a las 20:00 de Colombia (01:00 UTC del día siguiente) el descanso
     mínimo se cuenta con el día de Colombia.
-23. Topes (D8 según P1): dos extras de `M` de 2 series cada uno → uno en la primera candidata (2 ≤ 3) y
-    el otro, entero, en la siguiente; a `E` le faltan 5 → 3 y 2 en dos candidatas; lo ofrecido nunca
-    supera el déficit de `M`.
-24. P2: la candidata ya tiene un ejercicio con el mismo nombre normalizado → no se ofrece ahí.
-25. Hacer el extra (series con el `ejercicio_id` de `E` y fecha del día de `C`) baja el déficit de `M` y
-    la sugerencia desaparece; `C` no cambia en `rutina_ejercicios`.
-26. Vuelta cerrada (la que se ve el día del cierre) → `sugerencias` vacía.
+27. Hacer las series de más baja el déficit y la sugerencia desaparece; hacer solo las propias de `C`
+    no la quita (regla de «en curso», 2.1).
+28. `C` con el ejercicio dos veces → las series de más van a la primera fila.
+29. Vuelta cerrada (la que se ve el día del cierre) → `sugerencias` vacía.
 
 Frontend:
 
-27. El detalle de `C` muestra el bloque «Para recuperar» con `E`, aparte de los ejercicios de `C`.
-28. Tocar el extra abre `EjercicioPage` con `exercise` = `E`, `series` = las que faltan, descanso y
-    `rir_objetivo` de `E`, y `rutinaId` = `C`.
-29. Completar `C` no depende del extra; al terminar el extra, el contador de `C` no pasa a «6 de 5».
-30. Sin conexión, el extra se puede hacer con los datos de la precarga y sus series van a la cola.
+30. La fila del ejercicio en `C` muestra «+N para recuperar»; el número de ejercicios de `C` no cambia.
+31. `EjercicioPage` recibe `series` (las propias) y `extra` aparte; el ejercicio se marca hecho al
+    terminar las propias (P5) y completar el día no depende de las de más.
+32. Las series de más se registran con el `ejercicio_id` de `C` y van a la cola; «Terminar» sin hacerlas
+    no registra nada.
+33. Reanudar (#20) conserva el `extra`.
+34. Sin conexión, las sugerencias de la copia guardada se ven y se pueden hacer.
 
 ---
 
 ## 7. Riesgos
 
-1. **Datos de músculo incompletos o heterogéneos:** si la mayoría de ejercicios no tienen `musculo`, el
-   déficit dice poco. No lo puedo saber sin la consulta de 1.2 (D1 y D2 pendientes).
-2. **#21:** unir `training_logs` con `rutina_ejercicios` por id puede contar series de un ejercicio del
-   catálogo con el mismo id. Mitigación aprobada (D12): contar solo filas cuyo `nombre_ejercicio`
-   coincide (normalizado) con el del ejercicio de rutina, como el historial por nombre
-   (`clave_nombre`, `training_logs.py:378`).
-3. **Borrar y recrear un ejercicio** (no hay edición) cambia su id: las series ya hechas en la vuelta
-   quedan huérfanas y el déficit sube de golpe.
+1. **Nombres distintos para el mismo ejercicio** («Pec deck» y «Pec-deck», o con otra palabra): la
+   normalización de D2 no los une; se tratarían como ejercicios distintos y no habría dónde recuperar.
+   Solo se ve con tus datos; renombrar desde la app no existe (no hay edición).
+2. **Renombrar = borrar y crear:** cambia el nombre de las series nuevas; las de la vuelta con el
+   nombre viejo ya no cuentan para el nuevo.
+3. **Ejercicios que solo están en una rutina:** con D4 nunca tienen dónde recuperarse; su déficit
+   siempre se pierde (sección 4). Con tus rutinas, la mayoría de ejercicios pueden estar en este caso.
 4. **Objetivo de la vuelta abierta no congelado:** cambiar las series de un ejercicio a mitad de vuelta
    cambia el déficit de rutinas ya hechas. Las cerradas sí quedan congeladas (D7).
 5. **Estimación de fechas futuras** con «una rutina por día»: si entrenas dos rutinas el mismo día o
    descansas de más, la comprobación hacia delante falla en un sentido u otro. Se recalcula cada vez
    que abres la rutina, así que el error no se acumula.
-6. **Resolución de un día:** dos sesiones el mismo día (mañana y tarde) con el mismo músculo no se
-   pueden separar por horas.
-7. **Sesión más larga:** un ejercicio entero de más alarga la sesión de `C`. Tope por músculo (P1) y
-   que sea solo sugerencia.
-8. **Músculos de una sola rutina:** con D4 no hay dónde recuperarlos; su déficit siempre se pierde
-   (sección 4).
-9. **Marca del extra en `C`** (3.5): si 2b no la separa, el contador de `C` se descuadra.
-10. **Rendimiento:** `GET /ciclo` ya hace varias consultas y está en la precarga, con Render en frío.
-    Las filas de una vuelta son pocas; hay que hacerlo con una consulta por tabla, no por ejercicio.
-11. **Una rutina entera saltada no tiene ventana** con el modelo actual (1.1); aceptado en D3.
+6. **Resolución de un día:** dos sesiones el mismo día (mañana y tarde) del mismo ejercicio no se pueden
+   separar por horas.
+7. **Sesión más larga y fatiga:** hasta +3 series en un ejercicio que ya hace 3–4. Tope de P1 y que sea
+   solo sugerencia.
+8. **Marcado del ejercicio con series de más** (P5): si se suman al total sin separarlas, el ejercicio
+   no se marca hecho hasta hacerlas todas.
+9. **Rendimiento:** `GET /ciclo` ya hace varias consultas y está en la precarga, con Render en frío.
+   Las filas de una vuelta son pocas; hay que hacerlo con una consulta por tabla, no por ejercicio.
+10. **Una rutina entera saltada no tiene ventana** con el modelo actual (1.1); aceptado en D3.
 
 ---
 
@@ -470,45 +499,43 @@ Frontend:
 
 ### 8.1 Estado (15-12-2026)
 
-- **D1. Músculo por ejercicio** — **pendiente** de la consulta de 1.2. Propuesta: usar
-  `rutina_ejercicios.musculo` tal cual (uno, el principal); los ejercicios sin músculo quedan fuera y se
-  listan como «sin músculo».
-- **D2. Normalización** — **pendiente** de la consulta de 1.2. Propuesta: agrupar en minúsculas, sin
-  tildes ni espacios sobrantes; la lista cerrada en el formulario, en un PR aparte.
-- **D3. Rutina no hecha** — **aprobada:** su déficit se pierde al cerrarse la vuelta; «saltar esta
-  rutina» queda fuera.
-- **D4. Qué se ofrece** — **cambiada:** si una rutina pendiente trabaja el músculo, se ofrece el
-  ejercicio que faltó, entero, como ejercicio extra de esa sesión, sin editar la rutina (3.2). Si
-  ninguna pendiente trabaja ese músculo, se pierde.
-- **D5. Descanso mínimo** — **aprobada:** 2 días de calendario para todos los músculos, hacia atrás con
+- **D1. Unidad** — **cambiada:** el **ejercicio**, identificado por su nombre normalizado. `musculo` no
+  se usa en la fase 2 (en tus 27 ejercicios contiene rangos de repeticiones, no músculos). Déficit y
+  sugerencias son por ejercicio.
+- **D2. Normalización** — **cambiada:** del nombre del ejercicio: minúsculas, sin tildes, sin espacios
+  sobrantes. Sin cambio de esquema.
+- **D3. Rutina no hecha** — **aprobada:** sin ventana; sus series cuentan como perdidas al cerrar.
+- **D4. Dónde se recupera** — **reemplazada:** solo en una rutina pendiente que ya tenga ese mismo
+  ejercicio; se suman series a ese ejercicio, sin duplicarlo. Si ninguna pendiente lo tiene, se pierde.
+- **D5. Descanso mínimo** — **aprobada:** 2 días de calendario, ahora por ejercicio, hacia atrás con
   fechas reales y hacia delante con «una rutina por día».
-- **D6. Series de más** — **aprobada:** no generan crédito para otro músculo ni para otra vuelta.
-- **D7. Objetivo por vuelta** — **aprobada:** la vuelta abierta, con los valores actuales; al cerrar, se
-  congela en la foto JSON de `vueltas.rutinas` porque el resumen de series perdidas (D10) sí se hace.
-- **D8. Topes por sesión** — **aprobada** (+2 por ejercicio, +3 por músculo); su lectura con el nuevo D4
-  está en P1.
+- **D6. Series de más** — **aprobada:** no generan crédito para otro ejercicio ni para otra vuelta.
+- **D7. Objetivo por vuelta** — **aprobada:** vuelta abierta con los valores actuales; al cerrar, se
+  congela en la foto JSON de `vueltas.rutinas`.
+- **D8. Topes** — sustituida por P1.
 - **D9. Dónde se calcula** — **aprobada:** en el servidor, en `GET /ciclo` y la precarga; el cliente
   suma la cola; `VERSION_CACHE` subido.
-- **D10. Lo no recuperado se pierde** — **aprobada**, con series perdidas por músculo en el resumen.
+- **D10. Lo no recuperado se pierde** — **aprobada**, con series perdidas por ejercicio en el resumen.
 - **D11. Sin cambio de esquema en la fase 2** — **aprobada.**
-- **D12. Atribución con #21** — **aprobada:** solo cuentan las series cuyo `nombre_ejercicio`
-  normalizado coincide con el del ejercicio de rutina.
-- **D13. Issue** — creada: #53.
+- **D12. Atribución con #21** — **aprobada;** con D1 queda resuelta por construcción: se cuenta por
+  `nombre_ejercicio`.
+- **D13. Issue** — #53.
+- **P1. Tope** — **aprobado:** +3 series por ejercicio y sesión (sustituye al tope por músculo).
+- **P2. Mismo ejercicio en la candidata** — **invertido:** es el caso principal (D4).
+- **P3. Vueltas cerradas antes de 2a** — **aprobado:** «sin dato».
+- **P4. Alcance de 2a** — **aprobado:** las dos cosas (déficit de la vuelta en curso y series perdidas
+  de la anterior), por ejercicio.
 
-### 8.2 Puntos nuevos por confirmar
+### 8.2 Puntos por confirmar
 
-- **P1. Topes con el nuevo D4:** el extra lleva todas las series que le faltan a `E` (sin el «+2 por
-  ejercicio», que con D4 ya no tiene a qué aplicarse); se mantiene **+3 series de `M` por sesión**; un
-  extra pasa entero a la siguiente candidata si no cabe, y solo se parte si a `E` le faltan más de 3
-  (3.2).
-- **P2. Mismo ejercicio en la candidata:** si `C` ya tiene un ejercicio con el mismo nombre normalizado
-  que `E`, no se ofrece ahí; se prueba la siguiente candidata (3.2).
-- **P3. Vueltas cerradas antes de 2a:** sin ejercicios en su foto → series perdidas «sin dato», sin
-  recalcular con los valores actuales (5).
-- **P4. Alcance de 2a:** entiendo «el déficit por músculo en el resumen de la vuelta» como las dos
-  cosas: el déficit en curso de la vuelta que se ve **y** las series perdidas por músculo en el resumen
-  de la vuelta anterior. Si solo quieres lo segundo, 2a queda más pequeño (sin `volumen` en la vuelta
-  abierta).
+- **P5. Series de más en `EjercicioPage`** (3.5): el ejercicio se marca hecho al terminar sus series
+  propias; las de más se ofrecen después, con «Hacer» o «Terminar», con el RIR de la última serie
+  propia. *Propuesta: sí.* Se decide antes de 2b; no afecta a 2a.
+- **P6. Rutina en curso** (2.1): su objetivo cuenta desde su primera serie de hoy, aunque aún no esté
+  completada. *Propuesta: sí;* sin ella la sugerencia desaparece antes de tiempo. Afecta a 2a.
+- **Pregunta abierta, sin respuesta todavía** (5.1): `rutina_ejercicios` no tiene campo para el rango
+  de repeticiones objetivo; la hipótesis es que usaste `musculo` para eso. Si se confirma, un campo
+  propio de repeticiones sería una mejora aparte, junto con la del músculo real. No bloquea la fase 2.
 
 ---
 
@@ -516,34 +543,34 @@ Frontend:
 
 Una rama y un PR por entrega, commits pequeños, CI en verde y sin fusionar sin preguntarte.
 
-### 9.1 PR 2a — déficit por músculo en el resumen de la vuelta (sin sugerencias)
+### 9.1 PR 2a — déficit por ejercicio en la vuelta y series perdidas en el resumen (sin sugerencias)
 
-- **Requisitos para empezar:** D1 y D2 decididas (consulta de 1.2) y P3 y P4 confirmados.
-- **Backend:** cálculo de 2.1–2.3 en `app/services/ciclo.py` (objetivo, hecho con la atribución de
-  2.2 y D12, déficit); `volumen` (`musculos`, `sin_musculo`) en `GET /ciclo` y en la precarga;
-  ejercicios en la foto de `_foto` al cerrar (D7); `series_perdidas` en `_resumen_anterior`.
-- **Frontend:** tipos nuevos; `combinarCiclo()` suma la cola de series al `hecho`; el resumen de la
-  vuelta muestra el déficit por músculo y las series perdidas; `VERSION_CACHE` subido.
+- **Requisitos para empezar:** este documento aprobado, con P6.
+- **Backend:** cálculo de 2.1–2.3 en `app/services/ciclo.py` (normalización, objetivo con hechas + en
+  curso, hecho por nombre, déficit); `volumen.ejercicios` en `GET /ciclo` y en la precarga; ejercicios
+  en la foto de `_foto` al cerrar (D7); `series_perdidas` en `_resumen_anterior`.
+- **Frontend:** tipos nuevos; `combinarCiclo()` suma la cola de series al `hecho`; el resumen muestra
+  el déficit de la vuelta en curso y las series perdidas de la anterior; `VERSION_CACHE` subido.
 - **Pruebas:** 6.1.
-- **Sin** sugerencias, sin bloque «Para recuperar», sin cambios en `EjercicioPage`.
-- Sirve por sí solo: ves qué músculos se quedan cortos en cada vuelta, y con datos reales se pueden
-  ajustar P1 y D5 antes de 2b.
+- **Sin** sugerencias y sin cambios en `RutinaDetailPage` (salvo el resumen) ni en `EjercicioPage`.
+- Sirve por sí solo: ves qué ejercicios se quedan cortos en cada vuelta y cuáles se pierden siempre
+  (riesgo 3), y con datos reales se pueden ajustar P1 y D5 antes de 2b.
 
 ### 9.2 PR 2b — sugerencias (después de fusionar 2a)
 
-- **Requisitos:** 2a fusionado y comprobado en el iPhone; P1 y P2 confirmados.
-- **Backend:** candidatas (3.1), elección del extra (3.2), descanso mínimo (3.3) y topes;
+- **Requisitos:** 2a fusionado y comprobado en el iPhone; P5 confirmado.
+- **Backend:** candidatas (3.1), elección (3.2), descanso mínimo (3.3) y tope;
   `volumen.sugerencias`.
-- **Frontend:** bloque «Para recuperar» en el detalle de `C`, apertura de `EjercicioPage` con los datos
-  de `E` (3.5), marca del extra separada de las de `C`.
+- **Frontend:** «+N para recuperar» en la fila del ejercicio de `C`; `extra` en `location.state`;
+  `EjercicioPage` y la copia del ejercicio en curso con las series de más (P5).
 - **Pruebas:** 6.2.
 
 ---
 
 ## 10. Lo que no pude verificar leyendo el código
 
-- Qué músculos tienen tus ejercicios reales y cómo están escritos (necesita la consulta de 1.2 en Neon).
-- Si hay registros en `training_logs` con `ejercicio_id` del catálogo que choquen con ids de rutina
-  (#21): depende de los datos.
+- Si hay series en las vueltas sin `nombre_ejercicio` (2.2): depende de los datos.
+- Si dos de tus ejercicios son el mismo con nombres que la normalización no une (riesgo 1): necesita
+  mirar tus 27 nombres.
 - Cuántas filas antiguas tienen `series > 1` (anteriores a #20): depende de los datos.
 - El comportamiento en el iPhone de la interfaz de sugerencias: no existe todavía.
