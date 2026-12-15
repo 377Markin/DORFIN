@@ -5,9 +5,9 @@ que la app obligue a terminar uno antes de empezar el otro, conservando lo que y
 conexión con `id_cliente`, ejercicio en curso que sobrevive al cierre de iOS (#20) y descanso por
 hora de fin.
 
-**Estado:** diagnóstico sobre `main` (c0601fe), solo leyendo el código. **Revisado el
-15-12-2026:** aprobadas D2-D5 y D7-D11; D1 y D12 cambiadas en la revisión; D6 y D13 (nueva) quedan
-pendientes de aprobar (sección 9). No hay código.
+**Estado:** diagnóstico sobre `main` (c0601fe), solo leyendo el código. **Aprobado el
+15-12-2026:** D1 a D13 (sección 9); D1 y D12 cambiadas en la revisión y D13 aprobada con dos
+condiciones (4.2). No hay código. El PR 1 no empieza hasta que terminen B1 y B2 de #49.
 
 Relación con otros documentos:
 
@@ -249,6 +249,24 @@ interface EjercicioEnCurso {            // todo lo de v1, sin cambios: es el eje
 - Precio de esta forma: es asimétrica (el ejercicio 0 está fuera de la lista). Se esconde detrás de
   dos funciones, `ejercicioDelTurno(f)` y `ejerciciosDe(f)`, para que la pantalla de superserie no
   dependa de ella.
+
+**Condiciones de la aprobación de D13 (15-12-2026):**
+
+1. **Acceso solo por funciones.** `ejerciciosDe(f)` y `ejercicioDelTurno(f)` se crean en el **PR 1**
+   (en `src/lib/ejercicioEnCurso.ts`), y todo el código nuevo lee la foto a través de ellas. Fuera de
+   ese módulo no hay ningún acceso directo a `companeros` (lo comprueba la prueba 9). Para
+   **escribir** un ejercicio del par hace falta también una función del mismo módulo (p. ej.
+   `cambiarEjercicio(f, indice, cambios)`, nombre a fijar en el PR 1); es el único otro sitio que
+   toca `companeros`.
+2. **Rellenar solo lo que falta.** El relleno de una foto v2 solo se aplica a campos **ausentes**
+   (`undefined`). Un campo presente con tipo o valor inválido convierte la foto en **corrupta** y se
+   descarta igual que hoy una foto ilegible (`borrarEnCurso`). Es corrupta si:
+   - `companeros` no es una lista, o alguno de sus elementos no tiene la forma de un ejercicio
+     (`ejercicio.id` numérico, `series` y `registrando` listas);
+   - `turno` no es un entero entre `0` y `companeros.length`;
+   - `ronda` no es un entero ≥ 1;
+   - `hicieron` o `saltaron` no son listas, o tienen índices fuera de `0..companeros.length`.
+   La v1 se migra (no tiene ninguno de esos campos); una v2 con todos se lee tal cual.
 - No es una respuesta del servidor: **no** sube `VERSION_CACHE`. Si se toca `src/types/index.ts`,
   la prueba de `HUELLA_API` lo pedirá y habrá que decidir (en principio no hace falta: los tipos
   nuevos viven en `ejercicioEnCurso.ts`).
@@ -346,27 +364,32 @@ que el PR 1 no cambia la conducta.
 | 2 | Foto `version: 2` sin los campos nuevos → se completa, no se borra. | Los campos nuevos no existen. |
 | 3 | Foto con `version: 99` o ilegible → se sigue borrando. | **No falla hoy**: es una prueba de no regresión de la migración (que no acepte cualquier versión). Ya la cubre en parte `ejercicio-en-curso.test.tsx:543-548`; se añade el caso de una v1 de otro usuario. |
 | 4 | Con `companeros: []`, completar una serie arranca el descanso como hoy y el turno no cambia. | **No falla hoy**: comprueba que el PR 1 no cambia la conducta. Lo exige la regla de D12. |
+| 5 | Ida y vuelta: leer una v1 → v2; guardarla y volver a leerla → **idéntica** (igualdad profunda) a la primera lectura; leerla una tercera vez no la cambia. | La v1 se borra al leerla con `VERSION_EN_CURSO = 2`; no hay migración. |
+| 6 | v2 corrupta: `companeros` presente pero no lista (`{}`, `"x"`, `null`), o con un elemento sin `ejercicio.id` numérico → se **descarta** (se borra) y no se rellena. | No existe `companeros` ni su validación. |
+| 7 | v2 corrupta: `turno` fuera de rango (`-1`, `companeros.length + 1`, `1.5`, `"0"`) → se descarta. | No existe `turno`. |
+| 8 | v2 corrupta: `ronda` < 1 o no entera; `hicieron`/`saltaron` no listas o con índices fuera de rango → se descarta. En cambio, la misma foto con esos campos **ausentes** se rellena (contraste con la prueba 2). | No existen esos campos. |
+| 9 | Acceso solo por funciones: ningún archivo de `src/` fuera de `lib/ejercicioEnCurso.ts` (y de `src/tests/`) contiene `companeros` (lectura de código, como `textos-legibles.test.tsx`). `ejerciciosDe` y `ejercicioDelTurno` existen y, con `companeros: []`, devuelven `[f]` y el ejercicio del primer nivel. | La parte estática **no falla hoy** (`companeros` no aparece en ningún sitio): protege la condición 1 desde el PR 1. La parte de las funciones falla porque no existen. |
 
 **PR 2** (pantalla de superserie):
 
 | # | Prueba | Falla hoy porque… |
 |---|---|---|
-| 5 | Completar A1 **no** arranca descanso y el turno pasa a B; completar B1 arranca el descanso de la ronda con `max(descanso_s)`. | `marcarSerie` arranca siempre el descanso (`workoutStore.ts:174`). |
-| 6 | Cada serie de A y B se encola con un `id_cliente` distinto, igual al que tiene la foto. | No hay forma de tener dos ejercicios en curso: `empezar` borra el anterior. |
-| 7 | Cierre de iOS entre escribir la foto y encolar la serie de B → al restaurar se encola con el **mismo** `id_cliente`; una sola fila (como la prueba 11 de #20). | `cruzarConLaCola` solo mira `f.registrando` del primer nivel; no ve el `registrando` de B. |
-| 8 | `cruzarConLaCola` con una serie de B en la cola que la foto no tiene → se adopta en B, no en A. | Solo cruza `f.ejercicio.id` (`cruceConLaCola.ts:39`). |
-| 9 | Series desiguales (A 4, B 3): tras B3, A4 sigue solo con su descanso normal. | No existe el par ni la regla de D10. |
-| 10 | Al terminar el par, la rutina marca **los dos** ejercicios y se descarta la foto. | `ejercicioCompletado` es un solo id (`RutinaDetailPage.tsx:55`). |
-| 11 | Entrar en un tercer ejercicio con la superserie a medias → aviso de D5 con el texto del par; «Cancelar» conserva la foto. | El texto del aviso habla de un ejercicio (`RutinaDetailPage.tsx:206`); `esElMismo` no sabe de compañeros. |
-| 12 | Recargar en mitad del descanso de la ronda → el tiempo restante sale de `fin_en`. | No existe el descanso de la ronda. (El cálculo por `fin_en` ya funciona para un ejercicio; esto comprueba que el par lo conserva.) |
-| 13 | Fechas: serie de A a las 23:59 y de B a las 00:01 (hora local simulada) → cada `fecha` es la de su momento. | No existe el par. Con un ejercicio suelto ya pasa así; la prueba fija D8 para que nadie «arregle» la fecha al inicio de la superserie. |
-| 14 | Textos: «en espera», «le toca» y «Ronda N» aparecen; ningún texto de la superserie usa «pendiente», «a medias» ni «vuelta»; ninguno con `opacity-NN` (`textos-legibles.test.tsx`). | No existen esos textos. |
-| 15 | Borrar B de la rutina con la superserie en curso → A sigue solo con sus series hechas. | Hoy se descarta la foto entera si su ejercicio ya no está (`RutinaDetailPage.tsx:117`); un compañero borrado no se mira. |
-| 16 | «Saltar turno» en A: no se crea ni se marca ninguna serie, A queda «en espera», le toca B, la cola no cambia. | No existe «Saltar turno». |
-| 17 | Ejemplo de 6.1 (A y B de 3, B salta en la ronda 2): rondas 1-3 con descanso, B3 solo al final, se marcan los dos. | Ídem. |
-| 18 | Saltan los dos en la misma ronda → sin descanso, `ronda` no avanza, vuelve a tocarle a A. | Ídem. |
-| 19 | «Saltar turno» no aparece si el del turno es el único con series por hacer. | Ídem. |
-| 20 | Saltar turno y cerrar la app → al reabrir, el turno, `ronda`, `hicieron` y `saltaron` se conservan. | Ídem; además la foto v1 no tiene esos campos. |
+| 10 | Completar A1 **no** arranca descanso y el turno pasa a B; completar B1 arranca el descanso de la ronda con `max(descanso_s)`. | `marcarSerie` arranca siempre el descanso (`workoutStore.ts:174`). |
+| 11 | Cada serie de A y B se encola con un `id_cliente` distinto, igual al que tiene la foto. | No hay forma de tener dos ejercicios en curso: `empezar` borra el anterior. |
+| 12 | Cierre de iOS entre escribir la foto y encolar la serie de B → al restaurar se encola con el **mismo** `id_cliente`; una sola fila (como la prueba 11 de #20). | `cruzarConLaCola` solo mira `f.registrando` del primer nivel; no ve el `registrando` de B. |
+| 13 | `cruzarConLaCola` con una serie de B en la cola que la foto no tiene → se adopta en B, no en A. | Solo cruza `f.ejercicio.id` (`cruceConLaCola.ts:39`). |
+| 14 | Series desiguales (A 4, B 3): tras B3, A4 sigue solo con su descanso normal. | No existe el par ni la regla de D10. |
+| 15 | Al terminar el par, la rutina marca **los dos** ejercicios y se descarta la foto. | `ejercicioCompletado` es un solo id (`RutinaDetailPage.tsx:55`). |
+| 16 | Entrar en un tercer ejercicio con la superserie a medias → aviso de D5 con el texto del par; «Cancelar» conserva la foto. | El texto del aviso habla de un ejercicio (`RutinaDetailPage.tsx:206`); `esElMismo` no sabe de compañeros. |
+| 17 | Recargar en mitad del descanso de la ronda → el tiempo restante sale de `fin_en`. | No existe el descanso de la ronda. (El cálculo por `fin_en` ya funciona para un ejercicio; esto comprueba que el par lo conserva.) |
+| 18 | Fechas: serie de A a las 23:59 y de B a las 00:01 (hora local simulada) → cada `fecha` es la de su momento. | No existe el par. Con un ejercicio suelto ya pasa así; la prueba fija D8 para que nadie «arregle» la fecha al inicio de la superserie. |
+| 19 | Textos: «en espera», «le toca» y «Ronda N» aparecen; ningún texto de la superserie usa «pendiente», «a medias» ni «vuelta»; ninguno con `opacity-NN` (`textos-legibles.test.tsx`). | No existen esos textos. |
+| 20 | Borrar B de la rutina con la superserie en curso → A sigue solo con sus series hechas. | Hoy se descarta la foto entera si su ejercicio ya no está (`RutinaDetailPage.tsx:117`); un compañero borrado no se mira. |
+| 21 | «Saltar turno» en A: no se crea ni se marca ninguna serie, A queda «en espera», le toca B, la cola no cambia. | No existe «Saltar turno». |
+| 22 | Ejemplo de 6.1 (A y B de 3, B salta en la ronda 2): rondas 1-3 con descanso, B3 solo al final, se marcan los dos. | Ídem. |
+| 23 | Saltan los dos en la misma ronda → sin descanso, `ronda` no avanza, vuelve a tocarle a A. | Ídem. |
+| 24 | «Saltar turno» no aparece si el del turno es el único con series por hacer. | Ídem. |
+| 25 | Saltar turno y cerrar la app → al reabrir, el turno, `ronda`, `hicieron` y `saltaron` se conservan. | Ídem; además la foto v1 no tiene esos campos. |
 
 Backend: con E1 **ninguna** (no cambia). Con E3: prueba de que `POST`/`PATCH` guardan `grupo`, de
 que `GET` y la precarga lo devuelven y de que una rutina sin `grupo` responde como hoy.
@@ -377,7 +400,7 @@ que `GET` y la precarga lo devuelven y de que una rutina sin `grupo` responde co
 
 | Riesgo | Mitigación |
 |---|---|
-| Actualizar la app a mitad de un ejercicio borra la foto v1. | Migración v1 → v2 (prueba 1). |
+| Actualizar la app a mitad de un ejercicio borra la foto v1. | Migración v1 → v2 (pruebas 1 y 5). |
 | La forma v2 es asimétrica (el ejercicio 0 fuera de la lista) para no tocar las pruebas actuales. | Acceso solo por `ejercicioDelTurno`/`ejerciciosDe` (4.2, D13). |
 | «Saltar turno» deja series atrás y el entrenamiento se alarga en rondas de un solo ejercicio. | Es la regla de D10; el contador por ejercicio («1 de 4») lo muestra siempre. |
 | Romper #20 (es el código más delicado de la PWA). | El caso «un ejercicio» es una superserie de 1 y va en un PR propio (PR 1) en el que las pruebas de `ejercicio-en-curso.test.tsx` pasan sin tocarlas. |
@@ -398,18 +421,20 @@ la BD**, extendiendo la foto de #20 en lugar de crear un sistema paralelo. Guard
 
 | | Decisión | Estado (15-12-2026) |
 |---|---|---|
-| **D1** | Superserie **explícita**, orden A → B por defecto, con «Saltar turno»: el ejercicio queda en espera sin perder su serie, que se hace en una ronda posterior (6.1). | Cambiada en la revisión |
+| **D1** | Superserie **explícita**, orden A → B por defecto, con «Saltar turno»: el ejercicio queda en espera sin perder su serie, que se hace en una ronda posterior (6.1). | Aprobada (cambiada en la revisión) |
 | **D2** | Se forma **en el momento** desde el detalle de la rutina (E1); no se guarda en la rutina ni en el servidor. | Aprobada |
 | **D3** | **2 ejercicios** en la interfaz; la foto guarda una lista para no rehacerla si algún día hay circuitos. | Aprobada |
 | **D4** | Nombres: «superserie», «ronda», «en espera» / «le toca». Nunca «pendiente», «a medias» ni «vuelta» para esto. | Aprobada |
 | **D5** | Sin descanso entre A y B; descanso de la ronda = el mayor de los dos `descanso_s`. | Aprobada |
-| **D6** | Foto v2 con la **misma clave** y migración desde v1 (no se borra). Una sola cosa en curso; D5 de #20 se aplica al par. | Pendiente (no estaba en la lista de aprobadas; la forma concreta es D13) |
+| **D6** | Foto v2 con la **misma clave** y migración desde v1 (no se borra). Una sola cosa en curso; D5 de #20 se aplica al par. | Aprobada |
 | **D7** | Aproximaciones de A y luego de B, antes de la primera ronda, cada una saltable. | Aprobada |
 | **D8** | Fecha de cada serie = `fechaLocal()` de su momento (como hoy), aunque la superserie cruce la medianoche. | Aprobada |
 | **D9** | Cada serie se envía como hoy (mismo `TrainingLogCreate`, su `id_cliente`, `descanso` del ejercicio). Sin campo de superserie en `training_logs`. | Aprobada |
 | **D10** | Series desiguales: el ejercicio largo sigue solo al acabarse el corto. Borrar uno de la rutina deshace el par. | Aprobada |
 | **D11** | Al terminar se marcan los **dos** ejercicios en la rutina. | Aprobada |
-| **D12** | Dos PR. **PR 1:** foto v2 con migración desde v1, un ejercicio = superserie de 1, sin cambio de conducta, todas las pruebas actuales pasan sin tocarlas; solo **referencia** #52 (`Refs #52`). **PR 2:** pantalla de superserie y «Saltar turno»; es el **único** texto (descripción del PR 2) que lleva la palabra clave de GitHub que cierra #52 al fusionar. Ningún commit, otro PR ni documento la lleva. | Cambiada en la revisión |
-| **D13** | Forma de la foto v2: la de v1 **más** `companeros`, `turno`, `ronda`, `hicieron` y `saltaron`; el primer ejercicio sigue en el primer nivel; una v2 sin esos campos se completa (4.2). Es lo que permite cumplir D12 sin tocar las pruebas. | Nueva, pendiente |
+| **D12** | Dos PR. **PR 1:** foto v2 con migración desde v1, un ejercicio = superserie de 1, sin cambio de conducta, todas las pruebas actuales pasan sin tocarlas; solo **referencia** #52 (`Refs #52`). **PR 2:** pantalla de superserie y «Saltar turno»; es el **único** texto (descripción del PR 2) que lleva la palabra clave de GitHub que cierra #52 al fusionar. Ningún commit, otro PR ni documento la lleva. | Aprobada (cambiada en la revisión) |
+| **D13** | Forma de la foto v2: la de v1 **más** `companeros`, `turno`, `ronda`, `hicieron` y `saltaron`; el primer ejercicio sigue en el primer nivel; una v2 sin esos campos se completa (4.2). Es lo que permite cumplir D12 sin tocar las pruebas. Con las dos condiciones de 4.2: acceso solo por `ejerciciosDe`/`ejercicioDelTurno` (creadas en el PR 1) y relleno solo de campos ausentes; una v2 con campos inválidos se descarta (pruebas 5-9). | Aprobada con condiciones |
 
 Sin cambios en el backend ni en la BD. No sube `VERSION_CACHE`.
+
+**Orden:** el PR 1 no empieza hasta que terminen B1 y B2 de #49 (ciclo de vida del mesociclo).
