@@ -23,7 +23,10 @@ import { useAuthStore } from '@/lib/stores/authStore'
  * red tras actualizarse quedaría vacía.
  */
 export const VERSION_CACHE = 1
-export const HUELLA_API = '4f189dc3dd8a'
+// ea3ebb6d6832 (B2, mesociclo-ciclo-de-vida.md 11.4): MedidaSnapshot gana `id_cliente?`, opcional.
+// Una copia guardada sin él sigue siendo válida (las instantáneas antiguas tampoco lo tienen): no se
+// sube VERSION_CACHE, así la primera apertura sin red después de publicar no se queda vacía.
+export const HUELLA_API = 'ea3ebb6d6832'
 
 export const MAX_EDAD_CACHE_MS = 1000 * 60 * 60 * 24 * 30
 

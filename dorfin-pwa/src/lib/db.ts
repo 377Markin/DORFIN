@@ -6,13 +6,15 @@
  *   (docs/arquitectura/lectura-offline.md).
  *
  * - completados_pendientes: cola de días completados (docs/arquitectura/ciclo-entrenamiento.md, 7.1).
+ * - medidas_pendientes: cola de medidas del mesociclo (docs/arquitectura/mesociclo-ciclo-de-vida.md, D9).
  *
- * Las versiones 2 y 3 solo AÑADEN tablas: Dexie conserva las filas de las anteriores.
+ * Las versiones 2, 3 y 4 solo AÑADEN tablas: Dexie conserva las filas de las anteriores.
  */
 import Dexie, { type Table } from 'dexie'
 import type { PersistedClient } from '@tanstack/react-query-persist-client'
 import type { SeriePendiente } from '@/lib/sync/cola'
 import type { CompletadoPendiente } from '@/lib/sync/completados'
+import type { MedidaPendiente } from '@/lib/sync/medidas'
 
 export interface CacheConsultas {
   clave: string          // rq-u{usuario_id}
@@ -24,6 +26,7 @@ export class DorfinDB extends Dexie {
   series_pendientes!: Table<SeriePendiente, string>
   cache_consultas!: Table<CacheConsultas, string>
   completados_pendientes!: Table<CompletadoPendiente, string>
+  medidas_pendientes!: Table<MedidaPendiente, string>
   constructor() {
     super('dorfin')
     this.version(1).stores({ series_pendientes: '&id_cliente, usuario_id, creada_en' })
@@ -36,6 +39,13 @@ export class DorfinDB extends Dexie {
       series_pendientes: '&id_cliente, usuario_id, creada_en',
       cache_consultas: '&clave, usuario_id',
       completados_pendientes: '&id_cliente, usuario_id, creada_en',
+    })
+    // Medidas del mesociclo pendientes de subir (mesociclo-ciclo-de-vida.md, D9).
+    this.version(4).stores({
+      series_pendientes: '&id_cliente, usuario_id, creada_en',
+      cache_consultas: '&clave, usuario_id',
+      completados_pendientes: '&id_cliente, usuario_id, creada_en',
+      medidas_pendientes: '&id_cliente, usuario_id, creada_en',
     })
   }
 }

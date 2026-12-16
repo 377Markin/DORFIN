@@ -188,6 +188,12 @@ class MesocicloResponse(BaseModel):
     frecuencia_medidas: Optional[str] = None
     historial_medidas: Optional[list] = []
     fecha_creacion: Optional[str] = None
+    # Estado en el «hoy» del usuario, calculado (mesociclo-ciclo-de-vida.md, 4): sin columnas nuevas.
+    terminado: Optional[bool] = None
+    motivo_fin: Optional[str] = None          # "tiempo" | "registros" | None (en curso)
+    ultimo_dia: Optional[str] = None          # YYYY-MM-DD: inicio + 7·duración − 1
+    semana_actual: Optional[int] = None       # 1…duración
+    semanas_registradas: Optional[list[int]] = None
 
     class Config:
         from_attributes = True

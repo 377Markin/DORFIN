@@ -12,15 +12,21 @@ import {
 import {
   encolarCompletado, listarCompletados, momentoLocal, quitarDeLaCola, sincronizarCompletados, type CompletadoPendiente,
 } from './completados'
+import {
+  encolarMedida, listarMedidas, quitarMedida, sincronizarMedidas, cuerpoMedida, type DatosMedida, type MedidaPendiente,
+} from './medidas'
 
 export * from './cola'
 export * from './completados'
+export * from './medidas'
 
 interface ColaState {
   /** Series en la cola local (pendientes o rechazadas). */
   pendientes: SeriePendiente[]
   /** Días completados (y descansos) en la cola local (docs/arquitectura/ciclo-entrenamiento.md, 7.1). */
   completados: CompletadoPendiente[]
+  /** Medidas del mesociclo en la cola local (mesociclo-ciclo-de-vida.md, D9). */
+  medidas: MedidaPendiente[]
   /** id_cliente de las series confirmadas por el servidor en esta sesión de la app. */
   sincronizadas: string[]
   /** true en cuanto se ha leído la cola de IndexedDB al menos una vez. */
@@ -32,6 +38,7 @@ interface ColaState {
 export const useColaStore = create<ColaState>()(() => ({
   pendientes: [],
   completados: [],
+  medidas: [],
   sincronizadas: [],
   cargada: false,
   requiereSesion: false,
@@ -46,16 +53,20 @@ const usuarioActual = () => {
 export async function refrescarCola(): Promise<void> {
   try {
     const uid = usuarioActual()
-    const [pendientes, completados] = await Promise.all([listarCola(uid), listarCompletados(uid)])
-    useColaStore.setState({ pendientes, completados, cargada: true })
+    const [pendientes, completados, medidas] = await Promise.all([listarCola(uid), listarCompletados(uid), listarMedidas(uid)])
+    useColaStore.setState({ pendientes, completados, medidas, cargada: true })
   } catch {
     // IndexedDB no disponible: se mantiene lo último conocido.
     useColaStore.setState({ cargada: true })
   }
 }
 
-/** Series enviadas y, aparte, días completados enviados. */
-export type ResultadoEnvio = ResultadoSync & { completados: CompletadoPendiente[] }
+/** Series enviadas y, aparte, días completados y medidas enviados (y medidas rechazadas). */
+export type ResultadoEnvio = ResultadoSync & {
+  completados: CompletadoPendiente[]
+  medidas?: MedidaPendiente[]
+  medidasRechazadas?: MedidaPendiente[]
+}
 type Oyente = (r: ResultadoEnvio) => void
 const oyentes = new Set<Oyente>()
 
@@ -105,11 +116,19 @@ async function unaPasada(): Promise<ResultadoEnvio | null> {
     const series = await sincronizarSeries(uid)
     // Los días completados, después de las series (y no con la sesión caducada).
     const dias = series.detenida === 'sesion' ? { enviados: [], detenida: 'sesion' as const } : await sincronizarCompletados(uid)
-    const r: ResultadoEnvio = { ...series, detenida: series.detenida ?? dias.detenida, completados: dias.enviados }
+    // Las medidas del mesociclo, al final (no dependen de las series ni de los días).
+    const sesionRechazada = (series.detenida ?? dias.detenida) === 'sesion'
+    const medidas = sesionRechazada
+      ? { enviadas: [], rechazadas: [], detenida: 'sesion' as const }
+      : await sincronizarMedidas(uid)
+    const r: ResultadoEnvio = {
+      ...series, detenida: series.detenida ?? dias.detenida ?? medidas.detenida, completados: dias.enviados,
+      medidas: medidas.enviadas, medidasRechazadas: medidas.rechazadas,
+    }
     useColaStore.setState({ requiereSesion: r.detenida === 'sesion' })
     marcarSincronizadas(r.enviadas.map((e) => e.id_cliente))
     await refrescarCola()
-    if (r.enviadas.length || r.completados.length) oyentes.forEach((f) => f(r))
+    if (r.enviadas.length || r.completados.length || medidas.enviadas.length || medidas.rechazadas.length) oyentes.forEach((f) => f(r))
     return r
   } catch {
     await refrescarCola()
@@ -145,7 +164,40 @@ export async function registrarSerie(nombre: string, datos: DatosSerie, cuerpoDa
 export async function descartar(idCliente: string) {
   await descartarSerie(idCliente)
   await quitarDeLaCola(idCliente) // si era un día completado
+  await quitarMedida(idCliente)   // si era una medida del mesociclo
   await refrescarCola()
+}
+
+/** Cómo terminó la subida de una medida recién encolada. */
+export type ResultadoMedida =
+  | { estado: 'subida' }
+  | { estado: 'pendiente' }                   // sin red o servidor dormido: sigue en la cola
+  | { estado: 'rechazada'; mensaje: string }  // 4xx: apartada en la cola, con el mensaje del servidor
+
+/**
+ * Registra la medida de una semana del mesociclo: primero en el teléfono, luego en el servidor
+ * (mesociclo-ciclo-de-vida.md, D9). Devuelve en cuanto está en la cola; `subida` dice después cómo
+ * terminó el intento de envío. Si IndexedDB falla, se envía directamente (solo lanza si también falla).
+ */
+export async function registrarMedida(datos: DatosMedida): Promise<{ enCola: boolean; subida: Promise<ResultadoMedida> }> {
+  const uid = usuarioActual()
+  if (uid === undefined) throw new Error('Sin sesión')
+  try {
+    await encolarMedida(uid, datos)
+    await refrescarCola()
+  } catch (errLocal) {
+    console.warn('DORFIN: la cola local falló; la medida se envía directamente', errLocal)
+    await apiClient.post(`/mesociclos/${datos.mesociclo_id}/medidas`, cuerpoMedida(datos))
+    oyentes.forEach((f) => f({ enviadas: [], completados: [], medidas: [] }))
+    return { enCola: false, subida: Promise.resolve({ estado: 'subida' }) }
+  }
+  const subida = sincronizarAhora().then(async (): Promise<ResultadoMedida> => {
+    const m = (await listarMedidas(uid)).find((x) => x.id_cliente === datos.id_cliente)
+    if (!m) return { estado: 'subida' }
+    if (m.estado === 'rechazada') return { estado: 'rechazada', mensaje: m.ultimo_error ?? 'No se pudo guardar la semana' }
+    return { estado: 'pendiente' }
+  }).catch((): ResultadoMedida => ({ estado: 'pendiente' }))
+  return { enCola: true, subida }
 }
 
 /**
@@ -203,8 +255,8 @@ export function iniciarSincronizador(): () => void {
   window.addEventListener('online', disparar)
   document.addEventListener('visibilitychange', alVolver)
   const intervalo = setInterval(() => {
-    const { pendientes, completados } = useColaStore.getState()
-    const hay = pendientes.some((p) => p.estado === 'pendiente') || completados.some((c) => c.estado === 'pendiente')
+    const { pendientes, completados, medidas } = useColaStore.getState()
+    const hay = [...pendientes, ...completados, ...medidas].some((p) => p.estado === 'pendiente')
     if (!navegadorSinRed() && hay) disparar()
   }, sincronizador.intervaloMs)
   disparar()
