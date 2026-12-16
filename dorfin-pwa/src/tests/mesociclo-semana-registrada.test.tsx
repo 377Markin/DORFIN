@@ -122,6 +122,24 @@ describe('1 y 2. Etiqueta de estado debajo del círculo', () => {
   })
 })
 
+describe('1b. Etiquetas alineadas', () => {
+  // jsdom no calcula posiciones: se comprueba la estructura. La geometría (círculos en el mismo
+  // sitio, etiquetas a la misma altura) se mide con Playwright a 320, 375 y 393 px.
+  it('todos los círculos van en un contenedor de 72 px alineado arriba, y la etiqueta fuera de él', () => {
+    estado.meso = { ...MESO, historial_medidas: [semana(1), semana(2)] } // la 2 es la actual (72 px)
+    pintar()
+    for (const n of [1, 2, 3, 4]) {
+      const contenedor = circuloSemana(n).parentElement!
+      expect(contenedor.className).toContain('h-[72px]')
+      expect(contenedor.className).toContain('items-start')
+      expect(contenedor.className).not.toContain('items-center')
+      expect(contenedor.parentElement).toBe(botonSemana(n))
+      const etiqueta = botonSemana(n).lastElementChild!
+      expect(contenedor).not.toContainElement(etiqueta as HTMLElement)
+    }
+  })
+})
+
 describe('3. Semana actual registrada', () => {
   it('el número es oscuro sobre verde, no verde sobre verde', () => {
     estado.meso = { ...MESO, historial_medidas: [semana(1), semana(2)] }
