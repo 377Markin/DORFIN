@@ -3,7 +3,8 @@
 **Objetivo único:** que el iPhone no amplíe la página al enfocar un campo (por ejemplo, la
 circunferencia del brazo izquierdo en «Registrar medidas»), sin bloquear el zoom con los dedos.
 
-**Estado:** fase 1, diagnóstico. **Pendiente de aprobación**; no se ha tocado código.
+**Estado:** aprobado el 15-12-2026 con las decisiones de la sección 6; se implementa en la rama
+`fix/zoom-campos-ios`.
 
 ---
 
@@ -90,7 +91,7 @@ no puede leer el valor que daría `.text-2xl`. **Ninguna regla global da a la ve
 ### 2.2 Propuesta (D-Z1, recomendada: A)
 
 **A. Clases explícitas + prueba que lo vigila.**
-1. En los campos n.º 1 y 2 (y el 3, según D-Z3), `text-sm` → `text-base`.
+1. En los campos n.º 1 y 2, `text-sm` → `text-base`. El n.º 3 se borra (D-Z3).
 2. Una prueba estática (sección 5) falla si algún `input`, `select` o `textarea` de texto lleva
    `text-xs`, `text-sm` o `text-[Npx]` con N < 16. Es lo que impide que vuelva a pasar, y no una
    regla CSS escondida.
@@ -131,7 +132,7 @@ Consecuencias de pasar a 16 px:
   compacta.
 - **Unidad** («cm», «kg»): no es un campo; sigue a 11–12 px.
 
-**D-Z2 (recomendado):** mantener `py-1.5` y unificar los dos campos en **64 px** (el de peso pasa
+**D-Z2 (aprobado):** mantener `py-1.5` y unificar los dos campos en **64 px** (el de peso pasa
 de 60 a 64, así quedan 46 px para el texto). Si quieres que quepan dos decimales, que sean 72 px
 (54 px útiles); recorta la etiqueta, que ya tiene `truncate`, 8 px.
 
@@ -158,14 +159,17 @@ con la cuenta sin añadirlo temporalmente, cosa que decides tú):
 
 ## 5. Pruebas automáticas
 
-**Se pueden escribir (Vitest, junto a `src/tests/textos-legibles.test.tsx`):**
+**Se pueden escribir (Vitest, `src/tests/campos-sin-zoom.test.ts`):**
 
-1. **Letra de los campos (la que falla hoy).** Se leen los `.tsx` de `pages/` y `components/` y se
-   localiza cada etiqueta `<input`, `<select` y `<textarea` hasta su cierre (puede ocupar varias
-   líneas y llevar `className` con plantilla). Se excluyen `type="hidden" | "radio" |
-   "checkbox" | "file"`. Falla si el `className` contiene `text-xs`, `text-sm` o `text-[N px]` con
-   N < 16, o si no tiene `input-field` ni una clase de 16 px o más. **Falla con el código actual**
-   en `CampoMedidaUnificado.tsx:93`, `MesocicloPage.tsx:490` y `:294`, y pasa con el cambio.
+1. **Letra de los campos (la que falla hoy).** Se leen todos los `.tsx` de `src/` (menos
+   `tests/`) y se localiza cada etiqueta `<input`, `<select` y `<textarea` hasta su cierre (puede
+   ocupar varias líneas y llevar `className` con plantilla). Se excluyen `type="hidden" | "radio" |
+   "checkbox" | "file"`. Cuenta como tamaño declarado `input-field` (16 px), `text-xs` … `text-9xl`,
+   `text-[N px | rem | em]` y `fontSize` en `style`. **Falla si el campo no declara tamaño o si
+   alguno de los declarados baja de 16 px.** Unos casos sintéticos comprueban el detector
+   (`text-[14px]`, `style={{ fontSize: 14 }}`, sin tamaño, plantilla con `text-sm` condicional,
+   etiqueta de varias líneas con `=>`). Con el código anterior al cambio fallaba exactamente en
+   `CampoMedidaUnificado.tsx:93`, `MesocicloPage.tsx:294` y `:490`; pasa con el cambio.
 2. **Viewport.** `index.html` no contiene `maximum-scale` ni `user-scalable`, para que nadie
    «arregle» esto bloqueando el zoom.
 3. **`.input-field` mantiene `text-base`** (se lee `src/index.css`).
@@ -178,12 +182,17 @@ con la cuenta sin añadirlo temporalmente, cosa que decides tú):
 - **El tamaño calculado real** necesitaría un navegador con el CSS compilado (Playwright no es
   dependencia del repo). La prueba estática 1 cubre la causa sin ese coste.
 
-## 6. Decisiones pendientes
+**Las pruebas automáticas no sustituyen la comprobación en el iPhone (sección 4).** Vigilan la
+causa conocida (letra menor de 16 px en el código), no el comportamiento de iOS: si iOS cambiara
+su regla, o un campo recibiera el tamaño por un camino que la prueba no lee (una clase en una
+variable, CSS de un componente externo), solo el iPhone lo diría.
+
+## 6. Decisiones (aprobadas el 15-12-2026)
 
 | # | Decisión | Recomendación |
 |---|---|---|
-| D-Z1 | Cómo forzar 16 px | **A**: `text-base` en los campos + prueba estática. Sin `!important` ni reglas globales que ganen a las clases |
-| D-Z2 | Ancho de los campos de medidas y peso | **64 px los dos** (el de peso pasa de 60 a 64). Alternativa: 72 px si quieres dos decimales |
-| D-Z3 | `CampoMedida` sin uso (`MesocicloPage.tsx:254`) | Cambiar su `text-sm` a `text-base` para que pase la prueba. Borrarlo sería otro cambio y solo con tu permiso expreso |
-| D-Z4 | Regla por defecto `input, select, textarea { font-size: 1rem }` en `@layer base` | Opcional; no arregla nada hoy. Recomiendo no añadirla: la prueba ya obliga a declarar el tamaño |
+| D-Z1 | Cómo forzar 16 px | **A**: `text-base` en los campos + prueba estática, que también falla con campos sin tamaño declarado y con `style` en línea. Sin `!important` ni reglas globales que ganen a las clases |
+| D-Z2 | Ancho de los campos de medidas y peso | **64 px los dos** (el de peso pasa de 60 a 64) |
+| D-Z3 | `CampoMedida` sin uso (`MesocicloPage.tsx:254`) | **Se borra** en este PR (autorizado), con los iconos que solo usaba él |
+| D-Z4 | Regla por defecto `input, select, textarea { font-size: 1rem }` en `@layer base` | **No se añade**: la prueba ya obliga a declarar el tamaño |
 | D-Z5 | Viewport | **Sin cambios**: nada de `maximum-scale` ni `user-scalable=no` |
