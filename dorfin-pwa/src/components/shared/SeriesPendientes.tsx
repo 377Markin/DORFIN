@@ -15,7 +15,7 @@ import { useAuthStore } from '@/lib/stores/authStore'
 import { invalidarPrecarga } from '@/lib/precarga'
 import {
   alSincronizar, descartar, estadoDeSerie, iniciarSincronizador, refrescarCola, reintentar, useColaStore,
-  type CompletadoPendiente, type EstadoSerie, type SeriePendiente,
+  type CompletadoPendiente, type EstadoSerie, type MedidaPendiente, type SeriePendiente,
 } from '@/lib/sync'
 import { confirmar } from '@/lib/confirmacion'
 
@@ -43,6 +43,15 @@ export function SincronizadorSeries() {
     if (tardias > 0) toast.success(tardias === 1 ? '✓ 1 serie sincronizada' : `✓ ${tardias} series sincronizadas`)
     const dias = r.completados.filter((c) => Date.now() - c.creada_en > AVISO_MS).length
     if (dias > 0) toast.success(dias === 1 ? '✓ 1 día completado sincronizado' : `✓ ${dias} días completados sincronizados`)
+    // Medidas del mesociclo (mesociclo-ciclo-de-vida.md, D9): la semana ya está en el servidor.
+    if (r.medidas?.length || r.medidasRechazadas?.length) {
+      qc.invalidateQueries({ queryKey: ['mesociclo-activo'] })
+      qc.invalidateQueries({ queryKey: ['mesociclos'] })
+    }
+    const medidas = (r.medidas ?? []).filter((m) => Date.now() - m.creada_en > AVISO_MS)
+    if (medidas.length > 0) toast.success(medidas.length === 1
+      ? `✓ Medidas de la semana ${medidas[0].semana} sincronizadas`
+      : `✓ ${medidas.length} semanas de medidas sincronizadas`)
   }), [qc])
 
   // Se reinicia al cambiar de usuario: solo se envían las series de quien tiene la sesión.
@@ -81,27 +90,39 @@ async function descartarDia(c: CompletadoPendiente) {
   if (confirmado) await descartarConAviso(c.id_cliente)
 }
 
+async function descartarMedidaPendiente(m: MedidaPendiente) {
+  const confirmado = await confirmar({
+    titulo: 'DESCARTAR MEDIDAS',
+    texto: `¿Descartar las medidas de la semana ${m.semana} (${m.fecha}) del mesociclo? Tu medición de grasa, si la hubo, se conserva.`,
+    accion: 'Descartar medidas',
+    tono: 'peligro',
+  })
+  if (confirmado) await descartarConAviso(m.id_cliente)
+}
+
 export function IndicadorPendientes() {
-  const { pendientes, completados, requiereSesion, sincronizando } = useColaStore()
+  const { pendientes, completados, medidas, requiereSesion, sincronizando } = useColaStore()
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
   const [abierto, setAbierto] = useState(false)
 
   useEffect(() => { void refrescarCola() }, [isAuthenticated])
 
-  if (pendientes.length === 0 && completados.length === 0) return null
-  const diasRechazados = completados.filter((c) => c.estado === 'rechazada').length
-  const rechazadas = pendientes.filter((p) => p.estado === 'rechazada').length + diasRechazados
+  if (pendientes.length === 0 && completados.length === 0 && medidas.length === 0) return null
+  const otrasRechazadas = [...completados, ...medidas].filter((c) => c.estado === 'rechazada').length
+  const rechazadas = pendientes.filter((p) => p.estado === 'rechazada').length + otrasRechazadas
   const sinSesion = !isAuthenticated || requiereSesion
 
   const partes = [
     pendientes.length > 0 && `${pendientes.length} ${pendientes.length === 1 ? 'serie' : 'series'}`,
     completados.length > 0 && `${completados.length} ${completados.length === 1 ? 'día' : 'días'}`,
+    medidas.length > 0 && `${medidas.length} ${medidas.length === 1 ? 'medida' : 'medidas'}`,
   ].filter(Boolean)
+  const total = pendientes.length + completados.length + medidas.length
   const resumen = rechazadas > 0
-    ? diasRechazados === 0
+    ? otrasRechazadas === 0
       ? `${rechazadas} ${rechazadas === 1 ? 'serie no se pudo guardar' : 'series no se pudieron guardar'}`
       : `${rechazadas} ${rechazadas === 1 ? 'no se pudo guardar' : 'no se pudieron guardar'}`
-    : `${partes.join(' + ')} ${pendientes.length + completados.length === 1 ? 'pendiente' : 'pendientes'}`
+    : `${partes.join(' + ')} ${total === 1 ? 'pendiente' : 'pendientes'}`
 
   return (
     // Va dentro de BarraAvisos, a la derecha; el desplegable se abre debajo de la barra.
@@ -160,6 +181,23 @@ export function IndicadorPendientes() {
                   <button
                     className="text-red-300 shrink-0"
                     onClick={() => void descartarDia(c)}
+                  >Descartar</button>
+                )}
+              </li>
+            ))}
+            {medidas.map((m) => (
+              <li key={m.id_cliente} className="flex items-center justify-between gap-2 rounded-xl bg-dorfin-surface px-2 py-1.5">
+                <div className="min-w-0">
+                  <p className="text-dorfin-text truncate">Medidas: semana {m.semana}</p>
+                  <p className="text-dorfin-muted">{m.fecha} {new Date(m.creada_en).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
+                  <p className={m.estado === 'rechazada' ? 'text-red-300' : 'text-dorfin-muted'}>
+                    {m.estado === 'rechazada' ? `Error: ${m.ultimo_error ?? 'rechazada'}` : sincronizando ? 'enviando…' : 'esperando conexión'}
+                  </p>
+                </div>
+                {m.estado === 'rechazada' && (
+                  <button
+                    className="text-red-300 shrink-0"
+                    onClick={() => void descartarMedidaPendiente(m)}
                   >Descartar</button>
                 )}
               </li>
