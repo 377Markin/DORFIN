@@ -10,7 +10,7 @@ from app.schemas.training import (
 from app.models.mesociclo import Mesociclo
 from app.utils.deps import get_db, get_current_user
 from app.utils.zona_horaria import hoy_usuario
-from app.utils.mesociclo_estado import estado_mesociclo
+from app.utils.mesociclo_estado import estado_mesociclo, estado_tras_extender
 from app.models.user import User
 
 router = APIRouter(prefix="/mesociclos", tags=["Mesociclos"])
@@ -188,6 +188,14 @@ def extender_mesociclo(
         ultimo = date.fromisoformat(estado["ultimo_dia"]).strftime("%d-%m-%Y")
         raise HTTPException(status_code=409, detail=(
             f"Este mesociclo terminó el {ultimo}: ya no se puede extender. Empieza uno nuevo."))
+    # Tampoco si con la duración nueva ya habría terminado: quedaría cerrado al instante, sin poder
+    # registrar las semanas nuevas. Misma regla que el estado (y que «Extender» en la PWA).
+    nuevo = estado_tras_extender(meso, body.semanas_extra, hoy)
+    if nuevo["motivo_fin"] == "tiempo":
+        ultimo = date.fromisoformat(nuevo["ultimo_dia"]).strftime("%d-%m-%Y")
+        raise HTTPException(status_code=409, detail=(
+            f"Con {body.semanas_extra} semanas más, este mesociclo habría terminado el {ultimo}: no "
+            "podrías registrar las semanas nuevas. Elige más semanas o empieza uno nuevo."))
 
     meso.duracion_semanas = (meso.duracion_semanas or 12) + body.semanas_extra
     meso.meta = body.meta or meso.meta

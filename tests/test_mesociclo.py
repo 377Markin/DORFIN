@@ -278,3 +278,32 @@ def test_se_extiende_un_ciclo_completado_por_registros(client, usuario, hoy_fijo
                     headers=_h(usuario))
     assert r.status_code == 200, r.text
     assert (r.json()["duracion_semanas"], r.json()["terminado"]) == (12, False)
+
+
+def _completado_hace_tiempo(client, usuario, inicio):
+    """4 semanas registradas en su día y terminado hace semanas: completado, no por tiempo."""
+    import json
+    meso = _de_4_semanas(client, usuario, inicio)
+    _poner_en_bd(meso["id"], historial_medidas=json.dumps(
+        [{"fecha": inicio, "semana": s, "mes": 1, "medidas": {"cintura": 80}} for s in (1, 2, 3, 4)]))
+    assert _actual(client, usuario)["motivo_fin"] == "registros"
+    return meso
+
+
+def test_no_se_extiende_si_con_la_duracion_nueva_ya_habria_terminado(client, usuario, hoy_fijo):
+    """Completado el 28-10; +4 semanas → último día 25-11, ya pasado: quedaría terminado al instante."""
+    meso = _completado_hace_tiempo(client, usuario, "2026-10-01")
+    r = client.post(f"/mesociclos/{meso['id']}/extender", json={"semanas_extra": 4, "meta": "Fuerza"},
+                    headers=_h(usuario))
+    assert r.status_code == 409, r.text
+    assert "25-11-2026" in _mensajes(r)
+    a = _actual(client, usuario)
+    assert (a["duracion_semanas"], a["meta"], a["motivo_fin"]) == (4, "Hipertrofia", "registros")
+
+
+def test_se_extiende_si_con_la_duracion_nueva_sigue_en_curso(client, usuario, hoy_fijo):
+    meso = _completado_hace_tiempo(client, usuario, "2026-10-01")
+    r = client.post(f"/mesociclos/{meso['id']}/extender", json={"semanas_extra": 16, "meta": "Fuerza"},
+                    headers=_h(usuario))
+    assert r.status_code == 200, r.text
+    assert (r.json()["duracion_semanas"], r.json()["terminado"], r.json()["ultimo_dia"]) == (20, False, "2027-02-17")

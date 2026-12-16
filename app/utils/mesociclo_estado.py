@@ -5,6 +5,7 @@ Se calcula con el «hoy» del usuario (hoy_usuario), nunca con date.today(). Sin
 la respuesta solo añade campos calculados.
 """
 from datetime import date, timedelta
+from types import SimpleNamespace
 
 DIAS_POR_SEMANA = 7
 DURACION_POR_DEFECTO = 4  # la del modelo (Mesociclo.duracion_semanas)
@@ -49,3 +50,13 @@ def estado_mesociclo(meso, hoy: date) -> dict:
         "semana_actual": min(semana, duracion),
         "semanas_registradas": registradas,
     }
+
+
+def estado_tras_extender(meso, semanas_extra: int, hoy: date) -> dict:
+    """El estado que tendría con `semanas_extra` semanas más, con la misma regla (sin tocar el ciclo)."""
+    extendido = SimpleNamespace(
+        fecha_inicio=meso.fecha_inicio,
+        duracion_semanas=(meso.duracion_semanas or DURACION_POR_DEFECTO) + semanas_extra,
+        historial_medidas=meso.historial_medidas,
+    )
+    return estado_mesociclo(extendido, hoy)
