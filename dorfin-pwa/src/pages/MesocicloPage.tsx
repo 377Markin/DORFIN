@@ -413,10 +413,10 @@ function SheetMedidas({ semana, nota, form, setForm, onClose, onGuardar, isPendi
                 <input type="number" inputMode="decimal" placeholder="—"
                   value={form.peso_kg ?? ''}
                   onChange={e => setForm({ ...form, peso_kg: e.target.value })}
-                  className={`w-16 text-center text-sm py-1.5 px-2 rounded-lg outline-none bg-dorfin-bg border transition-colors ${
+                  className={`w-16 text-center text-base py-1.5 px-2 rounded-lg outline-none bg-dorfin-bg border transition-colors ${
                     form.peso_kg ? 'border-dorfin-green/40 text-dorfin-text' : 'border-dorfin-border text-dorfin-text'
                   }`}
-                  style={{ width: 60 }}
+                  style={{ width: 64 }}
                 />
                 <span className="text-dorfin-faint text-[11px] w-5">kg</span>
               </div>
