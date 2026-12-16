@@ -320,6 +320,27 @@ describe('3. D9: sin conexión, cola de medidas', () => {
     expect(screen.getByTestId('indicador-pendientes')).toHaveTextContent('1 medida pendiente')
   })
 
+  it('«Pendiente de subir» va debajo del círculo, a 11 px y en dos líneas si no cabe (docs/arquitectura/mesociclo-semana-registrada.md)', async () => {
+    ahora(HOY)
+    sinRed()
+    pintar(() => <MesocicloPage />)
+    const h = abrirSemana(2)
+    escribir(h, OBLIG_HOJA)
+    guardar(h)
+
+    const etiqueta = await screen.findByText('Pendiente de subir')
+    const boton = etiqueta.closest('button')!
+    expect(within(boton).getByText('2')).toBeInTheDocument()
+    expect(boton).toHaveAccessibleName(/Pendiente de subir/)
+    // Fuera del círculo: antes, 8 px sin partir, se salía del borde.
+    const circulo = within(boton).getByText('SEMANA').closest('.rounded-full')!
+    expect(circulo).not.toContainElement(etiqueta)
+    expect(etiqueta.className).toContain('text-[11px]')
+    expect(etiqueta.className).not.toContain('whitespace-nowrap')
+    // Sustituye a «Registrada» en esa semana.
+    expect(within(boton).queryByText('Registrada')).not.toBeInTheDocument()
+  })
+
   it('al volver la red sube una sola vez, con el mismo id_cliente, y la cola queda vacía', async () => {
     ahora(HOY)
     sinRed()
