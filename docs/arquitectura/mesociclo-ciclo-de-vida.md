@@ -532,6 +532,7 @@ Solo anotados; se deciden o resuelven en B1/B2 o aparte.
    `1…duración` o futuro), y sin `semana` usa 1 (`body.get("semana", 1)`). **Se resuelve en B2 con D9**:
    la semana se calcula con la fecha local de la medición y el servidor la comprueba (1…duración y no
    posterior a la de esa fecha).
+   **Resuelto en B2** (11.4).
 3. **La regla de estado está duplicada** en Python (`app/utils/mesociclo_estado.py`) y TypeScript
    (`src/lib/mesociclo.ts`). Si una cambia y la otra no, la pantalla y el servidor dejan de coincidir:
    por ejemplo, la PWA ofrece registrar una semana y el servidor responde 409. Opciones:
@@ -541,6 +542,7 @@ Solo anotados; se deciden o resuelven en B1/B2 o aparte.
    - **Aceptar el riesgo:** es una regla pequeña y las dos tienen pruebas con los mismos casos.
 
    Propuesta: la tabla compartida, en B1 o en un PR pequeño aparte. Pendiente de tu decisión.
+   **Resuelto en B2** con la tabla compartida (11.4).
 
 Nota de proceso: la descripción del PR A mencionaba «Closes #49» al hablar de B2, y GitHub cerró #49
 al fusionarlo. Se reabrió. En las descripciones, la palabra clave de cierre solo aparece cuando de
@@ -584,3 +586,72 @@ Sin cambio de esquema ni de la forma de las respuestas guardadas (no se sube `VE
 1. **El peso de la hoja semanal no valida 0 < peso ≤ 400.** B2 (hoja única) debe usar la misma
    validación que «Peso de hoy» (una sola función compartida) y una prueba que lo cubra. Hoy, con 450,
    la subida lo convierte en 0 en `mediciones_grasa.peso`.
+   **Resuelto en B2** (11.4): `validarPeso`.
+
+### 11.4 B2 implementado (rama `fix/mesociclo-medidas-b2`)
+
+Sin cambio de esquema ni SQL en Neon: `id_cliente` y la fecha de la medición van dentro del JSON
+`mesociclos.historial_medidas`. La cola es una tabla nueva de IndexedDB en el teléfono (Dexie v4, solo
+añade).
+
+- **Servidor, `POST /mesociclos/{id}/medidas`** (D9, D10, 11.1 punto 2):
+  - `semana` es obligatoria (antes, sin ella se guardaba la 1), entre 1 y la duración y no posterior a
+    la semana de la fecha de la medición → si no, 422.
+  - `fecha` (opcional): el día del teléfono al medir, `YYYY-MM-DD`. No puede ser futura ni anterior al
+    inicio. Sin ella, `hoy_usuario`. Es la `fecha` que se guarda en la instantánea (antes, el día de la
+    subida). **D2 se comprueba con esa fecha:** una medida del último día que llega al día siguiente se
+    acepta en su semana.
+  - `id_cliente` (opcional, ≤ 64): un reenvío con el mismo responde 200 sin duplicar, también si esa
+    medida fue la que completó el ciclo.
+  - **Cambio de comportamiento:** una semana ya registrada con **otra** medición → **409** («La semana
+    N ya está registrada.»). Antes se añadía una segunda instantánea de la misma semana (contaba una sola
+    vez). Es D10 en el servidor: la semana conserva su primer registro.
+- **Tabla de casos compartida** (11.1 punto 3): `tests/casos_mesociclo_estado.json`, que recorren
+  `tests/test_mesociclo_estado_casos.py` y `dorfin-pwa/src/tests/mesociclo-estado-casos.test.ts`. Al
+  escribirla salieron dos diferencias reales, ya corregidas: el servidor contaba `2.5` como la semana 2
+  (`int`) y la PWA contaba `true` y `[2]` como semanas 1 y 2 (`Number`). Ahora solo cuentan los enteros
+  o su texto (`numero_de_semana` / `numeroDeSemana`).
+- **Cola de medidas (D9, R2)** — `src/lib/sync/medidas.ts`, como la de días completados:
+  - Se envía tras las series y los días.
+  - Solo sale de la cola con un 2xx.
+  - Un 4xx la aparta con el mensaje del servidor; se puede descartar desde la barra de avisos.
+  - La barra cuenta «N medidas pendientes».
+  - Al cerrar sesión se conserva, como la de series.
+- **Hoja única (D8):** la misma `SheetMedidas` («Registrar medidas») y una sola función de guardado:
+  - **Desde dónde se abre:** los círculos (esa semana), un botón «Registrar medidas» en la cabecera
+    del mesociclo, el de la tarjeta (antes abría Cuerpo de DORFIN) y Cuerpo de DORFIN.
+  - **Al guardar:** una medición, un `id_cliente`. La semana entra en la cola, también sin red (antes
+    bloqueado). La grasa va al historial con el mismo `id_cliente` y el mismo momento.
+  - **Mientras no sube:** la semana sale «Pendiente de subir» y cuenta como registrada.
+  - **Si el servidor la rechaza (409/422):** se muestra su mensaje. La medición de grasa se conserva:
+    ya está guardada en el teléfono. Antes, con el 409 no se guardaba nada.
+- **Desde el botón general (D10):** cuenta para la semana actual si está abierta y sin registrar
+  (tampoco en la cola). Si ya está registrada, el ciclo terminó, aún no empezó o no hay mesociclo,
+  cuenta solo como medición de grasa: la hoja lo dice y el botón es «Guardar medición de grasa». Sin
+  las 4 obligatorias, en ese caso no hay nada que guardar y el botón se desactiva.
+- **Peso (11.3):** `src/lib/peso.ts` (`validarPeso`, 0 < peso ≤ 400, admite coma), usada por la hoja
+  y por «Nuevo mesociclo». Fuera de rango, la hoja avisa, no calcula ni guarda.
+- **Cuerpo de DORFIN (C1):** solo para ver.
+  - La pestaña Medidas muestra la última medición y las medidas registradas, con un botón «Registrar
+    medidas» que abre la hoja.
+  - Desaparecen su formulario, «Peso de hoy» y los botones «Guardar medición» de la pestaña Cuerpo.
+    Volvían a guardar el mismo formulario y creaban mediciones repetidas.
+  - El peso del análisis es el de la última medición o, si no lo tiene, el del perfil.
+- **Caché:** `MedidaSnapshot` gana `id_cliente?` (opcional). Una copia guardada sin él sigue siendo
+  válida: se actualiza `HUELLA_API` y **no** se sube `VERSION_CACHE`.
+- Pruebas: `tests/test_mesociclo.py` (B2), `tests/test_mesociclo_estado_casos.py`,
+  `dorfin-pwa/src/tests/medidas-b2.test.tsx`, `mesociclo-estado-casos.test.ts` y la migración v3 → v4
+  en `lectura-offline.test.tsx`. En `medidas-b1.test.tsx`:
+  - La prueba del 409 ahora espera que la medición de grasa se conserve.
+  - La del peso escrito pasa de Cuerpo de DORFIN a la hoja.
+  - Los límites del peso (antes 4b) están en `medidas-b2.test.tsx`, sección 4.
+
+#### Para comprobar en el iPhone
+
+1. Modo avión → círculo de la semana actual → guardar con las 4 obligatorias: la semana sale
+   «Pendiente de subir» y la barra dice «1 medida pendiente».
+2. Quitar el modo avión: la barra se vacía y la semana queda ✓.
+3. «Registrar medidas» de la cabecera otra vez: «La semana N ya está registrada: cuenta solo como
+   medición de grasa»; al guardar, la tarjeta muestra la nueva medición.
+4. Cuerpo de DORFIN → Medidas: sin formulario; «Registrar medidas» abre la hoja.
+5. En la hoja, peso 450: aviso y botón desactivado.
