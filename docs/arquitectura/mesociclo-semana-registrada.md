@@ -7,9 +7,17 @@ estado está cada semana («Registrada», «Pendiente de subir»…), con el dis
 
 **Estado:** aprobado; fase 2 implementada en `fix/mesociclo-semana-registrada`: D-S1, D-S2
 («Registrada», «Pendiente de subir», «Sin registrar» a 11 px debajo del círculo) y D-S4 (número
-oscuro en la semana actual registrada, insignia con borde `border-dorfin-card`). Quedan fuera,
-a la espera de confirmación: el texto «En N días» (se mantiene «En Nd», que comprueban las pruebas
-de #19, ahora a 11 px debajo del círculo) y la etiqueta opcional «Esta semana» (D-S3).
+oscuro en la semana actual registrada, insignia con borde `border-dorfin-card`). Todos los
+círculos van en un contenedor de 72 px alineado arriba: los círculos no se mueven y las etiquetas
+quedan a la misma altura.
+
+**Descartado** (decisión del 16-12-2026):
+
+- **«En N días»:** se queda «En Nd», ahora a 11 px debajo del círculo. Las pruebas de #19
+  (`mesociclo.test.tsx`, desbloqueo cada 7 días) buscan «En Nd», y este cambio no toca las
+  pruebas existentes.
+- **«Esta semana» (D-S3):** la semana actual ya se distingue sin texto (72 px, relleno verde con
+  brillo y ampliada al 112 %).
 
 Comprobado con Playwright (Chromium, DM Sans) a 320, 375 y 393 px: «Registrada» 1 línea;
 «Sin registrar» 2 líneas a 320 y 1 a 375/393; «Pendiente de subir» 2 líneas en los tres; ninguna
@@ -131,12 +139,12 @@ así que nunca va sobre verde:
 | E3, E4, E8 | **Registrada** | `text-dorfin-green` | 12,97:1 |
 | E5 | **Pendiente de subir** (sustituye a «Registrada») | `text-yellow-300` (el de hoy) | 13,34:1 |
 | E6, E7 | **Sin registrar** (el de hoy; las pruebas lo buscan) | `text-amber-400` (el de hoy) | 10,54:1 |
-| E1 | **En 6 días** (hoy «En 6d»; «En 1 día» en singular) | `text-dorfin-faint` | 4,76:1 (AA) |
-| E2 | **Esta semana** (opcional, D-S3) | `text-dorfin-green` | 12,97:1 |
+| E1 | **En 6d** (se propuso «En 6 días»; descartado, ver Estado) | `text-dorfin-faint` | 4,76:1 (AA) |
+| E2 | (nada; «Esta semana», D-S3, descartado) | — | — |
 | E9 sin medidas | (nada, como hoy) | — | — |
 
 Si se cumple más de una condición, la prioridad es «Pendiente de subir» > «Registrada» > «Sin
-registrar» > «En N días» > «Esta semana». Hoy E5 y E6 no pueden coincidir, porque la cola cuenta
+registrar» > «En Nd». Hoy E5 y E6 no pueden coincidir, porque la cola cuenta
 como registrada.
 
 ### 2.4 Otros retoques de presentación
@@ -170,7 +178,7 @@ Solo cambian el JSX y las clases dentro de `renderSemanas`.
 
 1. Registrar la semana actual: el número sigue visible y debajo pone «Registrada».
 2. En modo avión, registrar: debajo pone «Pendiente de subir» en 2 líneas, sin salirse.
-3. Una semana futura pone «En N días».
+3. Una semana futura pone «En Nd».
 4. Con un ciclo que tenga semanas pasadas sin medidas, pone «Sin registrar».
 
 ## 4. Decisiones pendientes
@@ -178,8 +186,8 @@ Solo cambian el JSX y las clases dentro de `renderSemanas`.
 | # | Decisión | Recomendación |
 |---|---|---|
 | D-S1 | Dónde va el texto | **Debajo del círculo, dentro del mismo botón** (columna entera), nada de estado dentro del círculo |
-| D-S2 | Textos | «Registrada», «Pendiente de subir», «Sin registrar», «En N días», a 11 px con los colores de 2.3 |
-| D-S3 | ¿Etiqueta «Esta semana» en la actual sin registrar? | Sí: hoy es la única que no dice nada y es la que hay que tocar |
+| D-S2 | Textos | «Registrada», «Pendiente de subir», «Sin registrar», «En N días», a 11 px con los colores de 2.3. **Decidido:** se mantiene «En Nd» (pruebas de #19) |
+| D-S3 | ¿Etiqueta «Esta semana» en la actual sin registrar? | Sí: hoy es la única que no dice nada y es la que hay que tocar. **Decidido: no**, ya se distingue por tamaño y relleno |
 | D-S4 | Arreglar el número invisible de E4 y separar la insignia | Sí; es presentación (colores), no lógica |
 | D-S5 | Distinguir E7 (terminada, no se puede tocar) de E6 | No en este cambio: mismo texto que hoy. Si lo quieres, otra etiqueta («No registrada») sería solo texto |
 | D-S6 | E9: semanas registradas de otros meses no se pueden abrir | **Fuera de alcance** (es lógica). Solo anotado |
