@@ -112,3 +112,32 @@ export function textoProximaMedicion(p: ProximaMedicion): string | null {
   if (p.tipo === 'hoy') return 'Próxima: hoy'
   return p.dias === 1 ? 'Próxima: mañana' : `Próxima: en ${p.dias} días`
 }
+
+/** El mesociclo con las medidas que aún están en la cola del teléfono, como si ya estuvieran
+ * registradas (mesociclo-ciclo-de-vida.md, 10.6: una semana en cola no es «Sin registrar»). Las
+ * rechazadas por el servidor no cuentan. */
+export function conMedidasEnCola(
+  meso: Mesociclo,
+  cola: { mesociclo_id: number; semana: number; mes: number; fecha: string; medidas: Record<string, number>; id_cliente: string; estado: string }[],
+): Mesociclo {
+  const propias = cola.filter((m) => m.mesociclo_id === meso.id && m.estado === 'pendiente')
+  if (!propias.length) return meso
+  const ids = new Set((meso.historial_medidas ?? []).map((h) => h.id_cliente).filter(Boolean))
+  const extra = propias.filter((m) => !ids.has(m.id_cliente))
+    .map(({ fecha, semana, mes, medidas, id_cliente }) => ({ fecha, semana, mes, medidas, id_cliente }))
+  return extra.length ? { ...meso, historial_medidas: [...(meso.historial_medidas ?? []), ...extra] } : meso
+}
+
+/** Desde el botón general: la semana a la que cuenta una medición hecha `hoy`, o null si cuenta
+ * solo como medición de grasa, con el porqué (D10: una semana registrada conserva su primer registro). */
+export function destinoDeMedicion(meso: Mesociclo | null | undefined, hoy: string = fechaLocal()):
+  { semana: number; nota: null } | { semana: null; nota: string } {
+  if (!meso) return { semana: null, nota: 'Sin mesociclo: cuenta solo como medición de grasa.' }
+  const e = estadoMesociclo(meso, hoy)
+  if (e.terminado) return { semana: null, nota: 'El mesociclo terminó: cuenta solo como medición de grasa.' }
+  if (e.diasDesdeInicio < 0) return { semana: null, nota: 'El mesociclo aún no ha empezado: cuenta solo como medición de grasa.' }
+  if (e.semanasRegistradas.has(e.semanaActual)) {
+    return { semana: null, nota: `La semana ${e.semanaActual} ya está registrada: cuenta solo como medición de grasa.` }
+  }
+  return { semana: e.semanaActual, nota: null }
+}

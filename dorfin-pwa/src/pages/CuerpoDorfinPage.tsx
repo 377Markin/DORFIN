@@ -2,6 +2,8 @@
 // CUERPO DE DORFIN — Rediseño completo
 // Concepto: DORFIN como protagonista absoluto
 // Medidas: solo visibles en hover/tap, nunca permanentes
+// Solo para ver (docs/arquitectura/mesociclo-ciclo-de-vida.md, D8 / C1): se registra con la hoja
+// única «Registrar medidas» de Mesociclo (onRegistrarMedidas); aquí no hay formulario ni guardado.
 // ═══════════════════════════════════════════════════════════════
 
 import { useState, useMemo, useRef, useCallback } from 'react'
@@ -14,11 +16,7 @@ import { useAuthStore } from '@/lib/stores/authStore'
 import { calcularGrasaCorporal, type MedidasCorporales, type ResultadoGrasa } from '@/lib/bodyfat'
 import type { EntradaHistorial, User } from '@/types'
 import { useGrasaSincronizada } from '@/lib/hooks'
-import {
-  CampoMedidaUnificado,
-  ModalAyudaMedida,
-  GRUPOS_MEDIDAS,
-} from '@/components/medidas'
+import { GRUPOS_MEDIDAS } from '@/components/medidas'
 import { COLORES } from '@/lib/colores'
 
 // ── Paleta ────────────────────────────────────────────────────
@@ -317,7 +315,7 @@ function AvatarInteractivo({
 // ── Panel de métricas derecho ─────────────────────────────────
 function MetricasPanel({
   resultado, catColor, user, edad, form, histGrasa, diffGrasa,
-  onGuardar, onVerHistorial, onActualizarMedidas, activeKey, onHoverMedida, onLeaveMedida,
+  onVerHistorial, onActualizarMedidas, activeKey, onHoverMedida, onLeaveMedida,
 }: {
   resultado: ResultadoGrasa
   catColor: string
@@ -326,7 +324,6 @@ function MetricasPanel({
   form: Record<string, string>
   histGrasa: number[]
   diffGrasa: number | null
-  onGuardar: () => void
   onVerHistorial: () => void
   onActualizarMedidas: () => void
   activeKey: string | null
@@ -439,12 +436,6 @@ function MetricasPanel({
         </div>
       </div>
 
-      {/* Botón guardar */}
-      <button onClick={onGuardar}
-        className="btn-primary w-full flex items-center justify-center gap-2 py-3 flex-none">
-        <Check size={16} /> Guardar medición
-      </button>
-
       {/* Mini chart evolución */}
       {histGrasa.length >= 2 && (
         <div className="card p-3 flex-none">
@@ -476,23 +467,22 @@ function MetricasPanel({
 interface Props {
   onClose:      () => void
   medidasMeso?: Record<string, number> | null
-  /** «Registrar medidas» de la tarjeta de Mesociclo abre directamente la pestaña Medidas. */
-  tabInicial?:  'medidas'
+  /** Abre la hoja única «Registrar medidas» (D8). Sin ella, no se ofrece registrar. */
+  onRegistrarMedidas?: () => void
 }
 
-export default function CuerpoDorfinPage({ onClose, medidasMeso, tabInicial }: Props) {
+export default function CuerpoDorfinPage({ onClose, medidasMeso, onRegistrarMedidas }: Props) {
   const user = useAuthStore((s) => s.user)
-  const { getMedidas, saveMedidas, getHistorial, saveHistorial } = useGrasaSincronizada()
+  const { getMedidas, getHistorial } = useGrasaSincronizada()
   const historialRaw: EntradaHistorial[] = getHistorial()
 
-  const [tab, setTab]         = useState<'cuerpo' | 'medidas' | 'historial' | 'metodos'>(tabInicial ?? 'cuerpo')
+  const [tab, setTab]         = useState<'cuerpo' | 'medidas' | 'historial' | 'metodos'>('cuerpo')
   const [showInfo, setShowInfo] = useState(false)
   const [activeKey, setActiveKey] = useState<string | null>(null)
-  const [ayudaActiva, setAyudaActiva] = useState<string | null>(null)  // key del campo con modal ⓘ abierto
   const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const formRef = useRef<HTMLDivElement>(null)
 
-  const [form, setForm] = useState<Record<string, string>>(() => {
+  // Las últimas medidas registradas (las guarda la hoja única); solo para ver.
+  const [form] = useState<Record<string, string>>(() => {
     const base: Record<string, string> = {}
     if (medidasMeso) Object.entries(medidasMeso).forEach(([k, v]) => { base[k] = String(v) })
     const local = getMedidas()
@@ -504,14 +494,9 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso, tabInicial }: P
     return base
   })
 
-  // El peso del cálculo: el escrito en esta medición o, si no hay, el del perfil. Se guarda en la
-  // medición, no en users.peso (mesociclo-ciclo-de-vida.md, D11).
-  // Como valida el servidor (mediciones_grasa.peso) y «Nuevo mesociclo»: 0 < peso ≤ 400. Uno escrito
-  // fuera de rango no se cambia en silencio por el del perfil: se avisa y no se calcula ni se guarda.
-  const textoPeso    = String(form.peso_kg ?? '').trim()
-  const pesoEscrito  = textoPeso ? Number(textoPeso.replace(',', '.')) : undefined
-  const pesoInvalido = pesoEscrito !== undefined && !(Number.isFinite(pesoEscrito) && pesoEscrito > 0 && pesoEscrito <= 400)
-  const peso = pesoInvalido ? undefined : (pesoEscrito ?? (user?.peso || undefined))
+  // El peso del cálculo: el de la última medición (D11) o, si no lo tiene, el del perfil.
+  const ultimaMedicion = historialRaw[historialRaw.length - 1]
+  const peso = (ultimaMedicion?.peso && ultimaMedicion.peso > 0 ? ultimaMedicion.peso : undefined) ?? (user?.peso || undefined)
 
   const edad = useMemo(() => {
     if (!user?.fecha_nacimiento) return 25
@@ -566,21 +551,6 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso, tabInicial }: P
   const handleTap = useCallback((key: string) => {
     setActiveKey(prev => prev === key ? null : key)
   }, [])
-
-  function handleGuardar() {
-    if (!medidas || !resultado || !user) return
-    saveMedidas(form)
-    const medidasNum: Record<string, number> = {}
-    Object.entries(form).forEach(([k, v]) => {
-      const n = parseFloat(v)
-      if (!isNaN(n) && n > 0) medidasNum[k] = n
-    })
-    saveHistorial(resultado, medidasNum, medidas.peso)
-    setTab('cuerpo')
-  }
-
-  const oblFaltantes = ['cuello', 'cintura', 'abdomen', 'cadera'].filter(k => !form[k])
-  const puedeCalcular = oblFaltantes.length === 0 && !!user?.sexo && !!user?.altura && !!peso
 
   const histGrasa     = historialRaw.map(h => h.grasa ?? h.porcentaje ?? 0)
   const histPeso      = historialRaw.map(h => h.peso ?? 0)
@@ -683,9 +653,11 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso, tabInicial }: P
               <p className="text-dorfin-faint text-sm max-w-xs">
                 Ingresa cuello, cintura, abdomen y cadera para activar el análisis corporal.
               </p>
-              <button onClick={() => setTab('medidas')} className="btn-primary px-10">
-                Ingresar medidas
-              </button>
+              {onRegistrarMedidas && (
+                <button onClick={onRegistrarMedidas} className="btn-primary px-10">
+                  Registrar medidas
+                </button>
+              )}
             </div>
           ) : (
             <>
@@ -725,7 +697,6 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso, tabInicial }: P
                       form={form}
                       histGrasa={histGrasa}
                       diffGrasa={diffGrasa}
-                      onGuardar={handleGuardar}
                       onVerHistorial={() => setTab('historial')}
                       onActualizarMedidas={() => setTab('medidas')}
                       activeKey={activeKey}
@@ -843,11 +814,6 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso, tabInicial }: P
                     </div>
                   </div>
 
-                  <button onClick={handleGuardar}
-                    className="btn-primary w-full flex items-center justify-center gap-2 py-3">
-                    <Check size={16} /> Guardar medición
-                  </button>
-
                   {histGrasa.length >= 2 && (
                     <div className="card p-3">
                       <div className="flex items-center justify-between mb-2">
@@ -877,7 +843,7 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso, tabInicial }: P
 
             {/* ══ TAB: MEDIDAS ══════════════════════════════ */}
             {tab === 'medidas' && (
-              <div className="px-4 space-y-4" ref={formRef}>
+              <div className="px-4 space-y-4">
                 <div className="card p-4 border-dorfin-purple/30 bg-dorfin-purple/5">
                   <p className="text-dorfin-muted text-[10px] uppercase tracking-widest mb-2">Datos del perfil</p>
                   <div className="grid grid-cols-2 gap-1.5 text-xs">
@@ -895,34 +861,13 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso, tabInicial }: P
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3 px-3 py-2.5 rounded-xl border border-dorfin-border bg-dorfin-surface/30">
-                  <div className="flex-1">
-                    <label htmlFor="peso-de-hoy" className="text-dorfin-text text-sm font-medium">Peso de hoy</label>
-                    <p className="text-dorfin-faint text-[10px]">Vacío: el del perfil ({user?.peso ?? '—'} kg). No cambia tu perfil</p>
-                  </div>
-                  <input id="peso-de-hoy" aria-label="Peso de hoy (kg)" type="number" inputMode="decimal" placeholder={user?.peso ? String(user.peso) : '—'}
-                    value={form.peso_kg ?? ''}
-                    onChange={e => setForm({ ...form, peso_kg: e.target.value })}
-                    aria-invalid={pesoInvalido}
-                    className={`text-center text-sm py-1.5 px-2 rounded-xl outline-none bg-dorfin-surface border text-dorfin-text focus:border-dorfin-green ${pesoInvalido ? 'border-red-500' : 'border-dorfin-border'}`}
-                    style={{ width: 64 }}
-                  />
-                  <span className="text-dorfin-faint text-xs w-5 text-left">kg</span>
-                </div>
-                {pesoInvalido && (
-                  <p role="alert" className="text-orange-400 text-xs text-center -mt-2">
-                    El peso de hoy debe ser mayor que 0 y como mucho 400 kg.
-                  </p>
-                )}
-
                 {resultado && (
-                  <motion.div initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }}
-                    className="card p-4 border-dorfin-green/30 bg-dorfin-green/5">
+                  <div className="card p-4 border-dorfin-green/30 bg-dorfin-green/5">
                     <div className="flex items-center justify-between">
                       <div>
-                        <p className="text-dorfin-muted text-[10px] uppercase tracking-widest mb-1">Vista previa</p>
+                        <p className="text-dorfin-muted text-[10px] uppercase tracking-widest mb-1">Última medición</p>
                         <p className="font-display text-3xl text-dorfin-green">{resultado.porcentaje}<span className="text-lg">%</span></p>
-                        <p className="text-dorfin-faint text-[9px]">grasa corporal estimada</p>
+                        <p className="text-dorfin-faint text-[9px]">grasa corporal estimada · {peso} kg</p>
                       </div>
                       <div className="text-right space-y-1">
                         <ConfianzaBadge valor={resultado.confianza} />
@@ -930,70 +875,69 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso, tabInicial }: P
                         <p className="text-[10px] font-semibold" style={{ color: colorCat(resultado.categoria) }}>{resultado.categoria}</p>
                       </div>
                     </div>
-                  </motion.div>
-                )}
-
-                {GRUPOS_MEDIDAS.map(grupo => (
-                  <div key={grupo.id}>
-                    <p className="text-dorfin-muted text-[10px] uppercase tracking-widest">{grupo.titulo}</p>
-                    <p className="text-dorfin-faint text-[10px] mb-2 mt-0.5">{grupo.subtitulo}</p>
-
-                    {/* Panel de métricas de brazo — solo en el grupo brazos */}
-                    {grupo.id === 'brazos' && deltaBrazo !== null && (
-                      <div className="mb-3 rounded-xl border border-dorfin-green/25 bg-dorfin-green/5 p-3">
-                        <p className="text-dorfin-muted text-[10px] uppercase tracking-widest mb-2">
-                          Delta muscular (relajado → contraído)
-                        </p>
-                        <div className="grid grid-cols-3 gap-2">
-                          <div className="text-center">
-                            <p className="text-dorfin-faint text-[9px]">Relajado prom.</p>
-                            <p className="text-dorfin-text text-sm font-semibold">{brazoRelajadoProm} cm</p>
-                          </div>
-                          <div className="text-center">
-                            <p className="text-dorfin-faint text-[9px]">Contraído prom.</p>
-                            <p className="text-dorfin-green text-sm font-semibold">{brazoContraidoProm} cm</p>
-                          </div>
-                          <div className="text-center">
-                            <p className="text-dorfin-faint text-[9px]">Delta</p>
-                            <p className="text-dorfin-green text-sm font-bold">+{deltaBrazo} cm</p>
-                          </div>
-                        </div>
-                        {labelDelta && (
-                          <p className="text-dorfin-green text-[10px] text-center mt-2 font-medium">
-                            {labelDelta}
-                          </p>
-                        )}
-                        <p className="text-dorfin-faint text-[9px] text-center mt-1">
-                          Ref: Heymsfield et al. 1982 — Indicativo, no diagnóstico
-                        </p>
-                      </div>
-                    )}
-
-                    <div className="space-y-2">
-                      {grupo.campos.map(campo => (
-                        <CampoMedidaUnificado
-                          key={campo.key}
-                          campo={campo}
-                          form={form}
-                          setForm={setForm}
-                          onAyuda={setAyudaActiva}
-                          variant="perfil"
-                        />
-                      ))}
-                    </div>
                   </div>
-                ))}
-
-                {oblFaltantes.length > 0 && (
-                  <p className="text-orange-400 text-xs text-center">
-                    Faltan: {oblFaltantes.map(k => k.charAt(0).toUpperCase() + k.slice(1)).join(', ')}
-                  </p>
                 )}
 
-                <button onClick={handleGuardar} disabled={!puedeCalcular}
-                  className="btn-primary w-full flex items-center justify-center gap-2 disabled:opacity-40">
-                  <Check size={18} /> Guardar y registrar
-                </button>
+                {GRUPOS_MEDIDAS.map(grupo => {
+                  const conValor = grupo.campos.filter(c => Number(form[c.key]) > 0)
+                  if (!conValor.length) return null
+                  return (
+                    <div key={grupo.id}>
+                      <p className="text-dorfin-muted text-[10px] uppercase tracking-widest mb-2">{grupo.titulo}</p>
+
+                      {/* Panel de métricas de brazo — solo en el grupo brazos */}
+                      {grupo.id === 'brazos' && deltaBrazo !== null && (
+                        <div className="mb-3 rounded-xl border border-dorfin-green/25 bg-dorfin-green/5 p-3">
+                          <p className="text-dorfin-muted text-[10px] uppercase tracking-widest mb-2">
+                            Delta muscular (relajado → contraído)
+                          </p>
+                          <div className="grid grid-cols-3 gap-2">
+                            <div className="text-center">
+                              <p className="text-dorfin-faint text-[9px]">Relajado prom.</p>
+                              <p className="text-dorfin-text text-sm font-semibold">{brazoRelajadoProm} cm</p>
+                            </div>
+                            <div className="text-center">
+                              <p className="text-dorfin-faint text-[9px]">Contraído prom.</p>
+                              <p className="text-dorfin-green text-sm font-semibold">{brazoContraidoProm} cm</p>
+                            </div>
+                            <div className="text-center">
+                              <p className="text-dorfin-faint text-[9px]">Delta</p>
+                              <p className="text-dorfin-green text-sm font-bold">+{deltaBrazo} cm</p>
+                            </div>
+                          </div>
+                          {labelDelta && (
+                            <p className="text-dorfin-green text-[10px] text-center mt-2 font-medium">
+                              {labelDelta}
+                            </p>
+                          )}
+                          <p className="text-dorfin-faint text-[9px] text-center mt-1">
+                            Ref: Heymsfield et al. 1982 — Indicativo, no diagnóstico
+                          </p>
+                        </div>
+                      )}
+
+                      <div className="card p-3 space-y-1">
+                        {conValor.map(campo => (
+                          <div key={campo.key} className="flex items-center justify-between text-xs">
+                            <span className="text-dorfin-muted">{campo.label}</span>
+                            <span className="text-dorfin-text font-semibold">{form[campo.key]} {campo.unit}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )
+                })}
+
+                {!GRUPOS_MEDIDAS.some(g => g.campos.some(c => Number(form[c.key]) > 0)) && (
+                  <p className="text-dorfin-muted text-sm text-center py-4">Aún no hay medidas registradas.</p>
+                )}
+
+                {onRegistrarMedidas && (
+                  <button onClick={onRegistrarMedidas}
+                    className="btn-primary w-full flex items-center justify-center gap-2">
+                    <Check size={18} /> Registrar medidas
+                  </button>
+                )}
               </div>
             )}
 
@@ -1005,7 +949,9 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso, tabInicial }: P
                     <BarChart2 size={40} className="mx-auto text-dorfin-apagado" />
                     <p className="text-dorfin-text font-display text-xl">SIN HISTORIAL</p>
                     <p className="text-dorfin-faint text-sm">Guarda tu primera medición para ver la evolución</p>
-                    <button onClick={() => setTab('medidas')} className="btn-primary mt-2">Ingresar medidas</button>
+                    {onRegistrarMedidas && (
+                      <button onClick={onRegistrarMedidas} className="btn-primary mt-2">Registrar medidas</button>
+                    )}
                   </div>
                 ) : (
                   <>
@@ -1204,9 +1150,6 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso, tabInicial }: P
           </div>
         </div>
       )}
-
-      {/* ── Modal ayuda contextual ⓘ ───────────────────────── */}
-      <ModalAyudaMedida campoKey={ayudaActiva} onClose={() => setAyudaActiva(null)} />
 
       {/* ── Modal info ─────────────────────────────────────── */}
       <AnimatePresence>

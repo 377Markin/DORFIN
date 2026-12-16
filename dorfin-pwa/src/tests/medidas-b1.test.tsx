@@ -7,6 +7,8 @@
  *    antes y después; la vista previa no usa las obligatorias de otra semana.
  * 3. M4: si guardar la semana falla, se muestra el mensaje del servidor (incluido el 409).
  * 4. D11: el peso escrito entra en el cálculo y se guarda en la medición; users.peso no se toca.
+ *    Desde B2 se escribe solo en la hoja única (Cuerpo de DORFIN es solo para ver); los límites del
+ *    peso (antes 4b, en Cuerpo de DORFIN) están en medidas-b2.test.tsx, sección 4.
  * 5. Las medidas previas de la hoja siguen al mesociclo más reciente (antes, setCuerpoForm dentro de
  *    un useMemo las fijaba la primera vez).
  *
@@ -34,8 +36,8 @@ import { apiClient } from '@/lib/api/client'
 import { useAuthStore } from '@/lib/stores/authStore'
 import { claveHistorialGrasa } from '@/lib/grasaServidor'
 import { calcularGrasaCorporal, type MedidasCorporales } from '@/lib/bodyfat'
+import { db, refrescarCola } from '@/lib/sync'
 import MesocicloPage from '@/pages/MesocicloPage'
-import CuerpoDorfinPage from '@/pages/CuerpoDorfinPage'
 
 // ── Servidor simulado ─────────────────────────────────────────
 type Respuesta = { status: number; data: unknown }
@@ -101,7 +103,7 @@ function abrirSemana(n: number): HTMLElement {
   const circulo = screen.getAllByText('SEMANA').map((e) => e.closest('button')!)
     .find((b) => within(b).queryByText(String(n)))!
   fireEvent.click(circulo)
-  return screen.getByText('Registro semanal').closest('div.fixed') as HTMLElement
+  return screen.getByRole('dialog', { name: 'Registrar medidas' })
 }
 
 /** El campo de la fila cuyo texto es `etiqueta` (las entradas no tienen etiqueta accesible). */
@@ -124,8 +126,10 @@ beforeAll(() => {
   })) as unknown as typeof window.matchMedia
 })
 
-beforeEach(() => {
+beforeEach(async () => {
   localStorage.clear()
+  await db.medidas_pendientes.clear()
+  await refrescarCola()   // la cola en memoria, también vacía (si no, una semana sale «Pendiente de subir»)
   estado.meso = MESO
   servidorGrasa = []
   respuestaMedidas = (c) => ({ status: 200, data: { ...MESO, historial_medidas: [JSON.parse(c.data as string)] } })
@@ -239,7 +243,7 @@ describe('2. D6: aviso honesto sin las 4 obligatorias', () => {
 
 // ══════════════════════════════════════════════════════════════
 describe('3. M4: mensaje del servidor al fallar', () => {
-  it('409 (el servidor da el ciclo por terminado): se muestra su mensaje', async () => {
+  it('409 (el servidor da el ciclo por terminado): se muestra su mensaje; la medición de grasa se conserva', async () => {
     ahora(HOY)
     const MENSAJE = 'Este mesociclo terminó el 11-08-2026: ya no se pueden registrar semanas.'
     respuestaMedidas = () => ({ status: 409, data: { detail: MENSAJE } })
@@ -248,8 +252,10 @@ describe('3. M4: mensaje del servidor al fallar', () => {
     const hoja = abrirSemana(2)
     escribir(hoja, OBLIG_HOJA)
     fireEvent.click(within(hoja).getByRole('button', { name: /guardar medidas de la semana/i }))
-    await waitFor(() => expect(error).toHaveBeenCalledWith(MENSAJE))
-    expect(leerHistorial()).toHaveLength(0)
+    await waitFor(() => expect(error).toHaveBeenCalledWith(MENSAJE, expect.anything()))
+    // Desde B2 (D9) la medición se guarda primero en el teléfono y la semana va a la cola: el 409 la
+    // aparta, pero la medición de grasa es válida y se conserva (antes se perdía con el 409).
+    expect(leerHistorial()).toHaveLength(1)
   })
 })
 
@@ -264,6 +270,8 @@ describe('4. D11: el peso escrito va en la medición, no en users.peso', () => {
     fireEvent.click(within(hoja).getByRole('button', { name: /guardar medidas de la semana/i }))
 
     await waitFor(() => expect(leerHistorial()).toHaveLength(1))
+    // La semana sube desde la cola, después de guardar en el teléfono (D9).
+    await waitFor(() => expect(peticiones('post', /\/medidas$/)).toHaveLength(1))
     expect(JSON.parse(peticiones('post', /\/medidas$/)[0].data).medidas.peso_kg).toBe(82.5)
     expect(leerHistorial()[0]).toMatchObject({ peso: 82.5, grasa: calcular({ peso: 82.5 }).porcentaje })
     await waitFor(() => expect(servidorGrasa.map((m) => m.peso)).toEqual([82.5]))
@@ -271,56 +279,20 @@ describe('4. D11: el peso escrito va en la medición, no en users.peso', () => {
     expect(enviadas.filter((c) => /\/users|\/auth\/me/.test(c.url ?? '') && c.method !== 'get')).toHaveLength(0)
   })
 
-  it('Cuerpo de DORFIN: un peso escrito distinto del perfil entra en el cálculo y en la medición', async () => {
+  it('un peso escrito distinto del perfil entra en el cálculo y en la medición', async () => {
     ahora(HOY)
     // Precondición: el peso cambia el resultado.
     expect(calcular({ peso: 82.5 }).porcentaje).not.toBe(calcular().porcentaje)
-    pintar(() => <CuerpoDorfinPage onClose={() => undefined} />)
-    fireEvent.click(screen.getByRole('button', { name: /^medidas$/i }))
-    fireEvent.change(screen.getByLabelText('Peso de hoy (kg)'), { target: { value: '82.5' } })
-    const pagina = document.body
-    escribir(pagina, { 'Cuello (mínimo)': 38, 'Cintura (mínima)': 84, 'Abdomen (nivel ombligo)': 86, 'Cadera (máxima)': 98 })
-    fireEvent.click(screen.getByRole('button', { name: /guardar y registrar/i }))
+    pintar(() => <MesocicloPage />)
+    const hoja = abrirSemana(2)
+    escribir(hoja, { Peso: 82.5, ...OBLIG_HOJA })
+    fireEvent.click(within(hoja).getByRole('button', { name: /guardar medidas de la semana/i }))
 
     await waitFor(() => expect(leerHistorial()).toHaveLength(1))
     expect(leerHistorial()[0]).toMatchObject({ peso: 82.5, grasa: calcular({ peso: 82.5 }).porcentaje })
     await waitFor(() => expect(servidorGrasa.map((m) => m.peso)).toEqual([82.5]))
     expect(useAuthStore.getState().user!.peso).toBe(80)
     expect(enviadas.filter((c) => /\/users|\/auth\/me/.test(c.url ?? '') && c.method !== 'get')).toHaveLength(0)
-  })
-})
-
-describe('4b. «Peso de hoy»: 0 < peso ≤ 400, como el servidor y «Nuevo mesociclo»', () => {
-  const OBLIG_CUERPO = { 'Cuello (mínimo)': 38, 'Cintura (mínima)': 84, 'Abdomen (nivel ombligo)': 86, 'Cadera (máxima)': 98 }
-
-  function rellenar(peso: string) {
-    pintar(() => <CuerpoDorfinPage onClose={() => undefined} />)
-    fireEvent.click(screen.getByRole('button', { name: /^medidas$/i }))
-    fireEvent.change(screen.getByLabelText('Peso de hoy (kg)'), { target: { value: peso } })
-    escribir(document.body, OBLIG_CUERPO)
-  }
-
-  it.each(['0', '-5', '400.5', '450'])('%s kg: aviso claro, sin vista previa, y no se guarda', async (peso) => {
-    ahora(HOY)
-    rellenar(peso)
-    expect(screen.getByText('El peso de hoy debe ser mayor que 0 y como mucho 400 kg.')).toBeInTheDocument()
-    expect(screen.queryByText('Vista previa')).not.toBeInTheDocument()
-    const guardar = screen.getByRole('button', { name: /guardar y registrar/i })
-    expect(guardar).toBeDisabled()
-    fireEvent.click(guardar)
-    // Deja terminar la sincronización de grasa (dentro de act: actualiza el estado de la página).
-    await act(() => new Promise((r) => setTimeout(r, 50)))
-    expect(leerHistorial()).toHaveLength(0)
-    expect(peticiones('post', /\/mediciones-grasa$/)).toHaveLength(0)
-  })
-
-  it('400 kg es válido: se calcula y se guarda con ese peso', async () => {
-    ahora(HOY)
-    rellenar('400')
-    expect(screen.queryByText(/debe ser mayor que 0/)).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /guardar y registrar/i }))
-    await waitFor(() => expect(leerHistorial()).toHaveLength(1))
-    expect(leerHistorial()[0].peso).toBe(400)
   })
 })
 
