@@ -1,0 +1,80 @@
+{
+  "_descripcion": "Regla de estado del mesociclo (docs/arquitectura/mesociclo-ciclo-de-vida.md, 2, 4 y 11.1 punto 3). La recorren tests/test_mesociclo_estado_casos.py (app/utils/mesociclo_estado.py) y dorfin-pwa/src/tests/mesociclo-estado-casos.test.ts (src/lib/mesociclo.ts). Si una implementación cambia sin la otra, falla el CI. 'semanas' es el campo 'semana' de cada registro de historial_medidas, tal cual (puede repetirse o no ser válido). Datos ficticios.",
+  "casos": [
+    {
+      "nombre": "terminado por tiempo sin registros",
+      "inicio": "2026-07-15", "duracion": 4, "semanas": [], "hoy": "2026-12-13",
+      "esperado": { "terminado": true, "motivo_fin": "tiempo", "ultimo_dia": "2026-08-11", "semana_actual": 4, "semanas_registradas": [] }
+    },
+    {
+      "nombre": "en curso, semana 2 de 12",
+      "inicio": "2026-12-01", "duracion": 12, "semanas": [], "hoy": "2026-12-13",
+      "esperado": { "terminado": false, "motivo_fin": null, "ultimo_dia": "2027-02-22", "semana_actual": 2, "semanas_registradas": [] }
+    },
+    {
+      "nombre": "el último día sigue en curso",
+      "inicio": "2026-11-16", "duracion": 4, "semanas": [1], "hoy": "2026-12-13",
+      "esperado": { "terminado": false, "motivo_fin": null, "ultimo_dia": "2026-12-13", "semana_actual": 4, "semanas_registradas": [1] }
+    },
+    {
+      "nombre": "el día siguiente al último termina por tiempo",
+      "inicio": "2026-11-15", "duracion": 4, "semanas": [1, 2], "hoy": "2026-12-13",
+      "esperado": { "terminado": true, "motivo_fin": "tiempo", "ultimo_dia": "2026-12-12", "semana_actual": 4, "semanas_registradas": [1, 2] }
+    },
+    {
+      "nombre": "completado al registrar todas las semanas",
+      "inicio": "2026-11-20", "duracion": 4, "semanas": [1, 2, 3, 4], "hoy": "2026-12-13",
+      "esperado": { "terminado": true, "motivo_fin": "registros", "ultimo_dia": "2026-12-17", "semana_actual": 4, "semanas_registradas": [1, 2, 3, 4] }
+    },
+    {
+      "nombre": "completado gana a tiempo aunque ya pasó el último día",
+      "inicio": "2026-10-01", "duracion": 4, "semanas": [4, 3, 2, 1], "hoy": "2026-12-13",
+      "esperado": { "terminado": true, "motivo_fin": "registros", "ultimo_dia": "2026-10-28", "semana_actual": 4, "semanas_registradas": [1, 2, 3, 4] }
+    },
+    {
+      "nombre": "una semana registrada dos veces cuenta una",
+      "inicio": "2026-11-20", "duracion": 4, "semanas": [1, 1, 2, 3], "hoy": "2026-12-13",
+      "esperado": { "terminado": false, "motivo_fin": null, "ultimo_dia": "2026-12-17", "semana_actual": 4, "semanas_registradas": [1, 2, 3] }
+    },
+    {
+      "nombre": "semanas fuera del ciclo o no válidas no cuentan; '2' como texto sí",
+      "inicio": "2026-11-20", "duracion": 4, "semanas": [0, 5, -1, "x", null, "2"], "hoy": "2026-12-13",
+      "esperado": { "terminado": false, "motivo_fin": null, "ultimo_dia": "2026-12-17", "semana_actual": 4, "semanas_registradas": [2] }
+    },
+    {
+      "nombre": "una semana con decimales no cuenta (Python hacía int(2.5) = 2)",
+      "inicio": "2026-11-20", "duracion": 4, "semanas": [2.5, 3.0], "hoy": "2026-12-13",
+      "esperado": { "terminado": false, "motivo_fin": null, "ultimo_dia": "2026-12-17", "semana_actual": 4, "semanas_registradas": [3] }
+    },
+    {
+      "nombre": "solo números o su texto: true y [2] no son semanas (Number() de JS los convertía en 1 y 2)",
+      "inicio": "2026-11-20", "duracion": 4, "semanas": [true, [2], {"n": 3}, " 4 "], "hoy": "2026-12-13",
+      "esperado": { "terminado": false, "motivo_fin": null, "ultimo_dia": "2026-12-17", "semana_actual": 4, "semanas_registradas": [4] }
+    },
+    {
+      "nombre": "antes del inicio: semana 1, en curso",
+      "inicio": "2026-12-20", "duracion": 4, "semanas": [], "hoy": "2026-12-13",
+      "esperado": { "terminado": false, "motivo_fin": null, "ultimo_dia": "2027-01-16", "semana_actual": 1, "semanas_registradas": [] }
+    },
+    {
+      "nombre": "sin duración: 4 semanas, la del modelo",
+      "inicio": "2026-12-01", "duracion": null, "semanas": [], "hoy": "2026-12-13",
+      "esperado": { "terminado": false, "motivo_fin": null, "ultimo_dia": "2026-12-28", "semana_actual": 2, "semanas_registradas": [] }
+    },
+    {
+      "nombre": "fecha de inicio con hora: cuenta el día",
+      "inicio": "2026-12-07T00:00:00", "duracion": 12, "semanas": [], "hoy": "2026-12-13",
+      "esperado": { "terminado": false, "motivo_fin": null, "ultimo_dia": "2027-02-28", "semana_actual": 1, "semanas_registradas": [] }
+    },
+    {
+      "nombre": "el séptimo día abre la semana 2",
+      "inicio": "2026-12-06", "duracion": 12, "semanas": [], "hoy": "2026-12-13",
+      "esperado": { "terminado": false, "motivo_fin": null, "ultimo_dia": "2027-02-27", "semana_actual": 2, "semanas_registradas": [] }
+    },
+    {
+      "nombre": "cruza de año",
+      "inicio": "2026-12-28", "duracion": 4, "semanas": [1], "hoy": "2027-01-04",
+      "esperado": { "terminado": false, "motivo_fin": null, "ultimo_dia": "2027-01-24", "semana_actual": 2, "semanas_registradas": [1] }
+    }
+  ]
+}

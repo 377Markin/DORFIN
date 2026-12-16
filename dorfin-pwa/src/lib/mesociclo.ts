@@ -19,6 +19,15 @@ const numeroDeDia = (iso: string) => {
 }
 const diaIso = (n: number) => new Date(n * MS_DIA).toISOString().slice(0, 10)
 
+/** Un número entero (o su texto, «2»); null si no lo es. Como numero_de_semana del servidor: true o
+ * [2] no son semanas (Number() los convertía en 1 y 2). Ver tests/casos_mesociclo_estado.json. */
+export function numeroDeSemana(valor: unknown): number | null {
+  if (typeof valor !== 'number' && typeof valor !== 'string') return null
+  if (typeof valor === 'string' && valor.trim() === '') return null
+  const n = Number(valor)
+  return Number.isInteger(n) ? n : null
+}
+
 export type MotivoFin = 'tiempo' | 'registros'
 
 export interface EstadoMesociclo {
@@ -44,8 +53,8 @@ export function estadoMesociclo(meso: Mesociclo, hoy: string = fechaLocal()): Es
 
   const semanasRegistradas = new Set<number>()
   for (const h of meso.historial_medidas ?? []) {
-    const s = Number(h?.semana)
-    if (Number.isInteger(s) && s >= 1 && s <= duracion) semanasRegistradas.add(s)
+    const s = numeroDeSemana(h?.semana)
+    if (s !== null && s >= 1 && s <= duracion) semanasRegistradas.add(s)
   }
 
   const motivoFin: MotivoFin | null =
