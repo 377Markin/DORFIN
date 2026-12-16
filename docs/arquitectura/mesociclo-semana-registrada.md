@@ -5,7 +5,15 @@ estado está cada semana («Registrada», «Pendiente de subir»…), con el dis
 **Solo presentación:** no cambia ninguna regla de estado ni la lógica de #49
 (`mesociclo-ciclo-de-vida.md`).
 
-**Estado:** fase 1, diagnóstico y propuesta. **Pendiente de aprobación**; no se ha tocado código.
+**Estado:** aprobado; fase 2 implementada en `fix/mesociclo-semana-registrada`: D-S1, D-S2
+(«Registrada», «Pendiente de subir», «Sin registrar» a 11 px debajo del círculo) y D-S4 (número
+oscuro en la semana actual registrada, insignia con borde `border-dorfin-card`). Quedan fuera,
+a la espera de confirmación: el texto «En N días» (se mantiene «En Nd», que comprueban las pruebas
+de #19, ahora a 11 px debajo del círculo) y la etiqueta opcional «Esta semana» (D-S3).
+
+Comprobado con Playwright (Chromium, DM Sans) a 320, 375 y 393 px: «Registrada» 1 línea;
+«Sin registrar» 2 líneas a 320 y 1 a 375/393; «Pendiente de subir» 2 líneas en los tres; ninguna
+se sale de su columna.
 
 ---
 
