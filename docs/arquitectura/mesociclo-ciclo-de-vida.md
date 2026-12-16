@@ -517,3 +517,70 @@ Cambios respecto a lo propuesto:
 4. Tras el 409, la PWA sigue mostrando «Error al guardar medidas». El mensaje del servidor llega en
    B1 (M4). La pantalla no deja llegar a ese caso: las semanas de un ciclo terminado están
    desactivadas.
+
+### 11.1 Pendientes que deja el PR A (anotados el 15-12-2026)
+
+Solo anotados; se deciden o resuelven en B1/B2 o aparte.
+
+1. **`POST /mesociclos/{id}/extender` no comprueba en el servidor si el ciclo terminó por tiempo.** Hoy
+   solo la PWA oculta «Extender» en ese caso (sección 11, punto 2), pero una petición directa lo
+   extiende igual, y las semanas nuevas quedarían en el pasado. **Decidir en B1/B2** si el servidor
+   responde 409 con mensaje, como `POST /medidas` (D2).
+   **Resuelto en B1:** 409 con mensaje si terminó por tiempo; completado al registrarlo todo, se sigue
+   extendiendo.
+2. **`POST /mesociclos/{id}/medidas` no valida `semana`.** Acepta cualquier número (fuera de
+   `1…duración` o futuro), y sin `semana` usa 1 (`body.get("semana", 1)`). **Se resuelve en B2 con D9**:
+   la semana se calcula con la fecha local de la medición y el servidor la comprueba (1…duración y no
+   posterior a la de esa fecha).
+3. **La regla de estado está duplicada** en Python (`app/utils/mesociclo_estado.py`) y TypeScript
+   (`src/lib/mesociclo.ts`). Si una cambia y la otra no, la pantalla y el servidor dejan de coincidir:
+   por ejemplo, la PWA ofrece registrar una semana y el servidor responde 409. Opciones:
+   - **Tabla de casos compartida:** un JSON en el repositorio (inicio, duración, semanas registradas, hoy
+     → terminado, motivo, último día, semana actual) que recorren `tests/test_mesociclo.py` y una prueba
+     de vitest. Si una implementación cambia sin la otra, falla el CI.
+   - **Aceptar el riesgo:** es una regla pequeña y las dos tienen pruebas con los mismos casos.
+
+   Propuesta: la tabla compartida, en B1 o en un PR pequeño aparte. Pendiente de tu decisión.
+
+Nota de proceso: la descripción del PR A mencionaba «Closes #49» al hablar de B2, y GitHub cerró #49
+al fusionarlo. Se reabrió. En las descripciones, la palabra clave de cierre solo aparece cuando de
+verdad debe cerrar la incidencia.
+
+### 11.2 B1 implementado (rama `fix/mesociclo-medidas-b1`, «Refs #49»)
+
+Sin cambio de esquema ni de la forma de las respuestas guardadas (no se sube `VERSION_CACHE`).
+
+- **Servidor:** `POST /mesociclos/{id}/extender` responde **409** con mensaje si el ciclo terminó por
+  tiempo (11.1, punto 1) **o si con la duración nueva ya habría terminado**. Ejemplo: un ciclo de 4
+  semanas completado hace meses, con +4 semanas, quedaría cerrado al instante y sin poder registrar las
+  semanas nuevas. Se calcula con la misma regla de estado (`estado_tras_extender`).
+- **«Extender» en la PWA:** solo con el ciclo completado y si con la menor extensión (4 semanas)
+  quedaría en curso (`sePuedeExtender`, con `estadoMesociclo`). Si no, solo «Nuevo mesociclo».
+- **Tarjeta (D7, sección 9 punto 13):** lee solo `getUltimaMedicion()` (teléfono + servidor) y muestra
+  «Medido el 13 dic». Ya no calcula con las medidas semanales. Sin ninguna medición: «Aún no hay % de
+  grasa» y «Registrar medidas», que abre Cuerpo de DORFIN en la pestaña Medidas. Desaparecen
+  `cuerpoForm`, `resultadoGrasa`, `cuerpoTab` y `handleGuardarGrasa`.
+- **Hoja semanal (D6):** la vista previa y el guardado usan la misma función (`medidasParaGrasa`):
+  - Las 4 obligatorias y el peso salen **solo de esta medición**. Antes, la vista previa completaba las
+    obligatorias con las de la semana anterior y enseñaba un % que luego no se guardaba.
+  - El resto de medidas se completa con la última semana registrada, como antes.
+  - Sin el cálculo, el pie dice por qué: «Sin cuello, cintura, abdomen y cadera no se calcula tu % de
+    grasa (faltan: …)» o «Sin tu altura en el perfil…». El botón cambia a «Guardar sin análisis de
+    grasa» y, al guardar, el aviso de éxito lo repite.
+- **M4:** si guardar la semana falla, se muestra el mensaje del servidor (409, 422).
+- **D11:** en la hoja semanal, el peso escrito basta para calcular aunque el perfil no tenga peso. Cuerpo
+  de DORFIN tiene ahora un campo «Peso de hoy» (vacío = el del perfil). El peso escrito entra en el
+  cálculo, en `mediciones_grasa.peso` y en `medidas.peso_kg`. `users.peso` no se toca. Un `peso_kg`
+  antiguo del formulario guardado no se usa para rellenar ese campo.
+  «Peso de hoy» admite 0 < peso ≤ 400, como el servidor y «Nuevo mesociclo». Fuera de rango avisa y no
+  calcula ni guarda; antes, 0 o un negativo se cambiaban en silencio por el peso del perfil.
+- **9.14:** las medidas previas de la hoja son un valor derivado del mesociclo (`useMemo` sin efectos).
+  Siguen a la respuesta más reciente; antes se fijaban la primera vez. Ya no se acumulan durante la
+  sesión: son las de la última semana registrada.
+- Pruebas: `tests/test_mesociclo.py` (extender) y `dorfin-pwa/src/tests/medidas-b1.test.tsx`.
+
+### 11.3 Pendiente para B2 (anotado el 15-12-2026)
+
+1. **El peso de la hoja semanal no valida 0 < peso ≤ 400.** B2 (hoja única) debe usar la misma
+   validación que «Peso de hoy» (una sola función compartida) y una prueba que lo cubra. Hoy, con 450,
+   la subida lo convierte en 0 en `mediciones_grasa.peso`.

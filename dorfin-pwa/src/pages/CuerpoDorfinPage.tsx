@@ -476,14 +476,16 @@ function MetricasPanel({
 interface Props {
   onClose:      () => void
   medidasMeso?: Record<string, number> | null
+  /** «Registrar medidas» de la tarjeta de Mesociclo abre directamente la pestaña Medidas. */
+  tabInicial?:  'medidas'
 }
 
-export default function CuerpoDorfinPage({ onClose, medidasMeso }: Props) {
+export default function CuerpoDorfinPage({ onClose, medidasMeso, tabInicial }: Props) {
   const user = useAuthStore((s) => s.user)
   const { getMedidas, saveMedidas, getHistorial, saveHistorial } = useGrasaSincronizada()
   const historialRaw: EntradaHistorial[] = getHistorial()
 
-  const [tab, setTab]         = useState<'cuerpo' | 'medidas' | 'historial' | 'metodos'>('cuerpo')
+  const [tab, setTab]         = useState<'cuerpo' | 'medidas' | 'historial' | 'metodos'>(tabInicial ?? 'cuerpo')
   const [showInfo, setShowInfo] = useState(false)
   const [activeKey, setActiveKey] = useState<string | null>(null)
   const [ayudaActiva, setAyudaActiva] = useState<string | null>(null)  // key del campo con modal ⓘ abierto
@@ -497,8 +499,19 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso }: Props) {
     if (local) Object.entries(local).forEach(([k, v]) => {
       if (k !== 'fecha' && k !== '_guardado') base[k] = String(v)
     })
+    // El peso se escribe cada vez (vacío = el del perfil): uno antiguo no se cuela en la medición.
+    delete base.peso_kg
     return base
   })
+
+  // El peso del cálculo: el escrito en esta medición o, si no hay, el del perfil. Se guarda en la
+  // medición, no en users.peso (mesociclo-ciclo-de-vida.md, D11).
+  // Como valida el servidor (mediciones_grasa.peso) y «Nuevo mesociclo»: 0 < peso ≤ 400. Uno escrito
+  // fuera de rango no se cambia en silencio por el del perfil: se avisa y no se calcula ni se guarda.
+  const textoPeso    = String(form.peso_kg ?? '').trim()
+  const pesoEscrito  = textoPeso ? Number(textoPeso.replace(',', '.')) : undefined
+  const pesoInvalido = pesoEscrito !== undefined && !(Number.isFinite(pesoEscrito) && pesoEscrito > 0 && pesoEscrito <= 400)
+  const peso = pesoInvalido ? undefined : (pesoEscrito ?? (user?.peso || undefined))
 
   const edad = useMemo(() => {
     if (!user?.fecha_nacimiento) return 25
@@ -511,12 +524,12 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso }: Props) {
   }, [user])
 
   const medidas: MedidasCorporales | null = useMemo(() => {
-    if (!user?.sexo || !user?.altura || !user?.peso) return null
+    if (!user?.sexo || !user?.altura || !peso) return null
     if (!form.cuello || !form.cintura || !form.abdomen || !form.cadera) return null
     const n = (k: string) => form[k] ? Number(form[k]) : undefined
     return {
       sexo: user.sexo as 'hombre' | 'mujer', edad,
-      altura: user.altura, peso: user.peso,
+      altura: user.altura, peso,
       cuello: Number(form.cuello), cintura: Number(form.cintura),
       abdomen: Number(form.abdomen), cadera: Number(form.cadera),
       hombros: n('hombros'), pecho: n('pecho'),
@@ -531,7 +544,7 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso }: Props) {
       anchura_hombros: n('anchura_hombros'), anchura_cadera: n('anchura_cadera'),
       altura_sentado: n('altura_sentado'),
     }
-  }, [form, user, edad])
+  }, [form, user, edad, peso])
 
   const resultado: ResultadoGrasa | null = useMemo(() => {
     if (!medidas) return null
@@ -562,12 +575,12 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso }: Props) {
       const n = parseFloat(v)
       if (!isNaN(n) && n > 0) medidasNum[k] = n
     })
-    saveHistorial(resultado, medidasNum, user.peso ?? 0)
+    saveHistorial(resultado, medidasNum, medidas.peso)
     setTab('cuerpo')
   }
 
   const oblFaltantes = ['cuello', 'cintura', 'abdomen', 'cadera'].filter(k => !form[k])
-  const puedeCalcular = oblFaltantes.length === 0 && !!user?.sexo && !!user?.altura && !!user?.peso
+  const puedeCalcular = oblFaltantes.length === 0 && !!user?.sexo && !!user?.altura && !!peso
 
   const histGrasa     = historialRaw.map(h => h.grasa ?? h.porcentaje ?? 0)
   const histPeso      = historialRaw.map(h => h.peso ?? 0)
@@ -881,6 +894,26 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso }: Props) {
                     ))}
                   </div>
                 </div>
+
+                <div className="flex items-center gap-3 px-3 py-2.5 rounded-xl border border-dorfin-border bg-dorfin-surface/30">
+                  <div className="flex-1">
+                    <label htmlFor="peso-de-hoy" className="text-dorfin-text text-sm font-medium">Peso de hoy</label>
+                    <p className="text-dorfin-faint text-[10px]">Vacío: el del perfil ({user?.peso ?? '—'} kg). No cambia tu perfil</p>
+                  </div>
+                  <input id="peso-de-hoy" aria-label="Peso de hoy (kg)" type="number" inputMode="decimal" placeholder={user?.peso ? String(user.peso) : '—'}
+                    value={form.peso_kg ?? ''}
+                    onChange={e => setForm({ ...form, peso_kg: e.target.value })}
+                    aria-invalid={pesoInvalido}
+                    className={`text-center text-sm py-1.5 px-2 rounded-xl outline-none bg-dorfin-surface border text-dorfin-text focus:border-dorfin-green ${pesoInvalido ? 'border-red-500' : 'border-dorfin-border'}`}
+                    style={{ width: 64 }}
+                  />
+                  <span className="text-dorfin-faint text-xs w-5 text-left">kg</span>
+                </div>
+                {pesoInvalido && (
+                  <p role="alert" className="text-orange-400 text-xs text-center -mt-2">
+                    El peso de hoy debe ser mayor que 0 y como mucho 400 kg.
+                  </p>
+                )}
 
                 {resultado && (
                   <motion.div initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }}

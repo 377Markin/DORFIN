@@ -246,11 +246,10 @@ export function useAgregarMedidas() {
   return useMutation({
     mutationFn: ({ id, semana, mes, medidas }: { id: number; semana: number; mes: number; medidas: Record<string, number> }) =>
       mesociclosApi.agregarMedidas(id, semana, mes, medidas),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['mesociclo-activo'] })
-      toast.success('Medidas guardadas 💪')
-    },
-    onError: () => toast.error('Error al guardar medidas'),
+    // El aviso de éxito lo da la pantalla: dice si se calculó el % de grasa (mesociclo-ciclo-de-vida.md, D6).
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['mesociclo-activo'] }),
+    // Con el mensaje del servidor: el 409 de un ciclo terminado o el 422 (M4).
+    onError: (e) => toast.error(mensajeDelServidor(e, 'Error al guardar medidas')),
   })
 }
 // ── Grasa corporal ───────────────────────────────────────────

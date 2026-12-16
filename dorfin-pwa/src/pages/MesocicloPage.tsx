@@ -12,9 +12,10 @@ import { mesociclosApi } from '@/lib/api'
 import { useAuthStore } from '@/lib/stores/authStore'
 import { useSinConexion, exigirConexion } from '@/lib/red'
 import { fechaLocal } from '@/lib/sync/cola'
+import { fechaDeMedicion } from '@/lib/grasaServidor'
 import { mensajeDelServidor } from '@/lib/api/errores'
 import { confirmar } from '@/lib/confirmacion'
-import { estadoMesociclo, proximaMedicion, textoProximaMedicion, DIAS_POR_SEMANA } from '@/lib/mesociclo'
+import { estadoMesociclo, proximaMedicion, textoProximaMedicion, sePuedeExtender, DIAS_POR_SEMANA } from '@/lib/mesociclo'
 import toast from 'react-hot-toast'
 import { calcularGrasaCorporal, validarMedidas, type MedidasCorporales } from '@/lib/bodyfat'
 import { CampoMedidaUnificado, ModalAyudaMedida, GRUPOS_MEDIDAS, CAMPOS_OBLIGATORIOS } from '@/components/medidas'
@@ -154,6 +155,74 @@ function SparklineGrasa({ historial }: { historial: { fecha: string; porcentaje?
 }
 
 
+// ── % de grasa de la hoja semanal (mesociclo-ciclo-de-vida.md, D6 y D11) ──
+// La vista previa y el guardado calculan lo mismo: si la hoja enseña un %, es el que se guarda.
+
+const OBLIGATORIAS_GRASA = ['cuello', 'cintura', 'abdomen', 'cadera'] as const
+const AVISO_SIN_OBLIGATORIAS = 'Sin cuello, cintura, abdomen y cadera no se calcula tu % de grasa'
+
+const numeroPositivo = (v: unknown): number | undefined => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''))
+  return Number.isFinite(n) && n > 0 ? n : undefined
+}
+
+/** El peso del cálculo: el escrito en la medición o, si no hay, el del perfil (D11). */
+const pesoDelCalculo = (form: Record<string, string>, user: User | null) =>
+  numeroPositivo(form.peso_kg) ?? numeroPositivo(user?.peso)
+
+const enumerar = (xs: string[]) => xs.length > 1 ? `${xs.slice(0, -1).join(', ')} y ${xs[xs.length - 1]}` : xs[0]
+
+/** Por qué no se calcularía el % al guardar; null si se calcula. Se puede guardar igual: las
+ * medidas parciales sirven, pero el aviso lo dice antes y después (D6). */
+function avisoSinGrasa(form: Record<string, string>, user: User | null): string | null {
+  const faltan = OBLIGATORIAS_GRASA.filter(k => numeroPositivo(form[k]) === undefined)
+  if (faltan.length) return `${AVISO_SIN_OBLIGATORIAS} (falta${faltan.length > 1 ? 'n' : ''}: ${enumerar([...faltan])})`
+  const perfil = [
+    !user?.sexo && 'tu sexo',
+    !user?.altura && 'tu altura',
+    !pesoDelCalculo(form, user) && 'tu peso',
+  ].filter((x): x is string => !!x)
+  if (perfil.length) return `Sin ${enumerar(perfil)} en el perfil no se calcula tu % de grasa`
+  return null
+}
+
+/** Las medidas del cálculo: las 4 obligatorias y el peso, de esta medición; las demás, de esta o
+ * de la última semana registrada (`previas`). null si no se puede calcular. */
+function medidasParaGrasa(
+  form: Record<string, string>, previas: Record<string, string>, user: User | null, edad: number,
+): MedidasCorporales | null {
+  if (avisoSinGrasa(form, user) || !user?.sexo || !user.altura) return null
+  const actual = (k: string) => numeroPositivo(form[k])!
+  const n = (k: string) => numeroPositivo(form[k]) ?? numeroPositivo(previas[k])
+  return {
+    sexo:                user.sexo as 'hombre' | 'mujer',
+    edad,
+    altura:              user.altura,
+    peso:                pesoDelCalculo(form, user)!,
+    cuello:              actual('cuello'),
+    cintura:             actual('cintura'),
+    abdomen:             actual('abdomen'),
+    cadera:              actual('cadera'),
+    hombros:             n('hombros'),
+    pecho:               n('pecho'),
+    bicep_der:           n('bicep_der'),
+    bicep_izq:           n('bicep_izq'),
+    brazo_contraido_der: n('brazo_contraido_der'),
+    brazo_contraido_izq: n('brazo_contraido_izq'),
+    muslo_der:           n('muslo_der'),
+    muslo_izq:           n('muslo_izq'),
+    pantorrilla_der:     n('pantorrilla_der'),
+    pantorrilla_izq:     n('pantorrilla_izq'),
+    antebrazo_der:       n('antebrazo_der'),
+    antebrazo_izq:       n('antebrazo_izq'),
+    muneca:              n('muneca'),
+    tobillo:             n('tobillo'),
+    anchura_hombros:     n('anchura_hombros'),
+    anchura_cadera:      n('anchura_cadera'),
+    altura_sentado:      n('altura_sentado'),
+  }
+}
+
 // ══════════════════════════════════════════════════════════════
 // COMPONENTE: SheetMedidas
 // Sheet de registro semanal — fuente única de captura de datos.
@@ -170,7 +239,7 @@ interface SheetMedidasProps {
   isPending:       boolean
   user:            User | null
   edad:            number
-  cuerpoFormPrevio:Record<string, string>
+  medidasPrevias:  Record<string, string>
 }
 
 function CampoMedida({
@@ -311,29 +380,21 @@ function BarraPrecision({ confianza, metodosActivos }: { confianza: number; meto
   )
 }
 
-function SheetMedidas({ semana, form, setForm, onClose, onGuardar, isPending, user, edad, cuerpoFormPrevio }: SheetMedidasProps) {
+function SheetMedidas({ semana, form, setForm, onClose, onGuardar, isPending, user, edad, medidasPrevias }: SheetMedidasProps) {
   const [avanzadosAbiertos, setAvanzadosAbiertos] = useState(false)
   const [ayudaActiva, setAyudaActiva] = useState<string | null>(null)
 
   // Calcular medidas en tiempo real para preview y barra de precisión
   const { resultado, advertencias, metodosNombres, confianza } = useMemo(() => {
-    if (!user?.sexo || !user?.altura || !user?.peso) {
+    const peso = pesoDelCalculo(form, user)
+    if (!user?.sexo || !user?.altura || !peso) {
       return { resultado: null, advertencias: [], metodosNombres: [], confianza: 0 }
     }
-
-    const n = (k: string): number | undefined => {
-      const v = form[k] ?? cuerpoFormPrevio[k]
-      return v ? Number(v) : undefined
-    }
-    const cuello  = n('cuello')
-    const cintura = n('cintura')
-    const abdomen = n('abdomen')
-    const cadera  = n('cadera')
 
     // Construir objeto para validación (incluye todos los campos)
     const paraValidar: any = {
       sexo:   user.sexo,
-      peso:   user.peso,
+      peso,
       altura: user.altura,
     }
     Object.entries(form).forEach(([k, v]) => {
@@ -343,33 +404,9 @@ function SheetMedidas({ semana, form, setForm, onClose, onGuardar, isPending, us
 
     const advertencias = validarMedidas(paraValidar)
 
-    if (!cuello || !cintura || !abdomen || !cadera) {
+    const medidasCalculo = medidasParaGrasa(form, medidasPrevias, user, edad)
+    if (!medidasCalculo) {
       return { resultado: null, advertencias, metodosNombres: [], confianza: 0 }
-    }
-
-    const medidasCalculo: MedidasCorporales = {
-      sexo:            user.sexo as 'hombre' | 'mujer',
-      edad,
-      altura:          user.altura,
-      peso:            n('peso_kg') ?? user.peso,
-      cuello, cintura, abdomen, cadera,
-      hombros:         n('hombros'),
-      pecho:           n('pecho'),
-      bicep_der:           n('bicep_der'),
-      bicep_izq:           n('bicep_izq'),
-      brazo_contraido_der: n('brazo_contraido_der'),
-      brazo_contraido_izq: n('brazo_contraido_izq'),
-      muslo_der:       n('muslo_der'),
-      muslo_izq:       n('muslo_izq'),
-      pantorrilla_der: n('pantorrilla_der'),
-      pantorrilla_izq: n('pantorrilla_izq'),
-      antebrazo_der:   n('antebrazo_der'),
-      antebrazo_izq:   n('antebrazo_izq'),
-      muneca:          n('muneca'),
-      tobillo:         n('tobillo'),
-      anchura_hombros: n('anchura_hombros'),
-      anchura_cadera:  n('anchura_cadera'),
-      altura_sentado:  n('altura_sentado'),
     }
 
     const resultado = calcularGrasaCorporal(medidasCalculo)
@@ -379,13 +416,10 @@ function SheetMedidas({ semana, form, setForm, onClose, onGuardar, isPending, us
       metodosNombres: resultado.metodos.map(m => m.nombre),
       confianza:      resultado.confianza,
     }
-  }, [form, user, edad, cuerpoFormPrevio])
+  }, [form, user, edad, medidasPrevias])
 
-  const oblFaltantes = GRUPOS_MEDIDAS
-    .find(g => g.id === 'obligatorias')?.campos
-    .filter(c => !form[c.key]) ?? []
-  const puedeGuardar = oblFaltantes.length === 0
-  const colorCat     = resultado ? getColorCategoria(resultado.categoria) : '#39FF14'
+  const aviso    = avisoSinGrasa(form, user)
+  const colorCat = resultado ? getColorCategoria(resultado.categoria) : '#39FF14'
 
   // Construir advertencias por campo para pasar a cada CampoMedida
   const advAll = advertencias
@@ -581,9 +615,9 @@ function SheetMedidas({ semana, form, setForm, onClose, onGuardar, isPending, us
 
         {/* Footer fijo */}
         <div className="flex-shrink-0 px-5 pb-8 pt-3 border-t border-dorfin-border/30 space-y-2">
-          {!puedeGuardar && (
+          {aviso && (
             <p className="text-center text-[11px] text-amber-400">
-              Faltan obligatorias: {oblFaltantes.map(c => c.label).join(', ')}
+              {aviso}. La semana se guarda igual.
             </p>
           )}
           <button
@@ -592,7 +626,7 @@ function SheetMedidas({ semana, form, setForm, onClose, onGuardar, isPending, us
             className="w-full btn-primary flex items-center justify-center gap-2 disabled:opacity-50">
             {isPending
               ? <span className="text-sm">Guardando...</span>
-              : <><Check size={16} /> Guardar medidas de la semana</>
+              : <><Check size={16} /> {aviso ? 'Guardar sin análisis de grasa' : 'Guardar medidas de la semana'}</>
             }
           </button>
           <button onClick={onClose}
@@ -617,7 +651,7 @@ export default function MesocicloPage() {
   const agregarMedidas = useAgregarMedidas()
   const qc = useQueryClient()
   const user = useAuthStore((s) => s.user)
-  const { getHistorial, saveHistorial, saveMedidas } = useGrasaSincronizada()
+  const { getHistorial, saveHistorial, saveMedidas, getUltimaMedicion } = useGrasaSincronizada()
 
   // Mesociclo states
   const [showCreate, setShowCreate]             = useState(false)
@@ -636,17 +670,20 @@ export default function MesocicloPage() {
   // Cuerpo de DORFIN states
   const [showCuerpoSection, setShowCuerpoSection] = useState(true)
   const [showCuerpoPage, setShowCuerpoPage]       = useState(false)
-  const [cuerpoTab, setCuerpoTab]               = useState<'resultado' | 'medidas' | 'historial'>('resultado')
-  const [cuerpoForm, setCuerpoForm]             = useState<Record<string, string>>(() => {
-    const ultimo = meso?.historial_medidas?.[meso.historial_medidas.length - 1]
-    const base: Record<string, string> = {}
-    if (ultimo?.medidas) {
-      Object.entries(ultimo.medidas).forEach(([k, v]) => { base[k] = String(v) })
-    }
-    return base
-  })
+  const [cuerpoEnMedidas, setCuerpoEnMedidas]     = useState(false)
 
+  // Las medidas de la última semana registrada, para completar el cálculo de la hoja. Derivadas del
+  // mesociclo: siguen a la respuesta más reciente (antes, un setState dentro de un useMemo las fijaba
+  // la primera vez; mesociclo-ciclo-de-vida.md, 9.14).
+  const medidasPrevias = useMemo(() => {
+    const ultimo = meso?.historial_medidas?.[meso.historial_medidas.length - 1]
+    return Object.fromEntries(Object.entries(ultimo?.medidas ?? {}).map(([k, v]) => [k, String(v)]))
+  }, [meso])
+
+  // La tarjeta lee solo la última medición de grasa: teléfono + servidor (D7; sección 9, punto 13).
   const grasaHistorial = getHistorial()
+  const ultimaGrasa    = getUltimaMedicion()
+  const diaUltimaGrasa = ultimaGrasa ? fechaDeMedicion(ultimaGrasa.fecha) : null
 
   const extenderMutation = useMutation({
     mutationFn: ({ semanas_extra, meta }: { semanas_extra: number; meta: string }) =>
@@ -674,6 +711,7 @@ export default function MesocicloPage() {
   const semanasRegistradas = estadoMeso?.semanasRegistradas.size ?? 0
   const progress        = Math.round((semanasRegistradas / duracionSemanas) * 100)
   const cicloTerminado  = estadoMeso?.terminado ?? false
+  const puedeExtender   = !!meso && sePuedeExtender(meso, hoy)
   const enCurso         = !!estadoMeso && !estadoMeso.terminado
   const ultimoDia       = estadoMeso ? format(parseISO(estadoMeso.ultimoDia), 'd MMM', { locale: es }) : ''
   const textoProxima    = meso && estadoMeso ? textoProximaMedicion(proximaMedicion(meso, estadoMeso)) : null
@@ -700,51 +738,6 @@ export default function MesocicloPage() {
     if (hoy.getMonth() < nac.getMonth() || (hoy.getMonth() === nac.getMonth() && hoy.getDate() < nac.getDate())) e--
     return e
   }, [user])
-
-  // Calcular grasa con medidas del cuerpoForm
-  const medidasCuerpo: MedidasCorporales | null = useMemo(() => {
-    if (!user?.sexo || !user?.altura || !user?.peso) return null
-    if (!cuerpoForm.cuello || !cuerpoForm.cintura || !cuerpoForm.abdomen || !cuerpoForm.cadera) return null
-    const n = (k: string) => cuerpoForm[k] ? Number(cuerpoForm[k]) : undefined
-    return {
-      sexo: user.sexo as 'hombre' | 'mujer',
-      edad, altura: user.altura, peso: user.peso,
-      cuello:           Number(cuerpoForm.cuello),
-      cintura:          Number(cuerpoForm.cintura),
-      abdomen:          Number(cuerpoForm.abdomen),
-      cadera:           Number(cuerpoForm.cadera),
-      hombros:          n('hombros'),
-      pecho:            n('pecho'),
-      bicep_der:        n('bicep_der'),
-      bicep_izq:        n('bicep_izq'),
-      muslo_der:        n('muslo_der'),
-      muslo_izq:        n('muslo_izq'),
-      pantorrilla_der:  n('pantorrilla_der'),
-      pantorrilla_izq:  n('pantorrilla_izq'),
-      antebrazo_der:    n('antebrazo_der'),
-      antebrazo_izq:    n('antebrazo_izq'),
-      muneca:           n('muneca'),
-      tobillo:          n('tobillo'),
-      anchura_hombros:  n('anchura_hombros'),
-      anchura_cadera:   n('anchura_cadera'),
-      altura_sentado:   n('altura_sentado'),
-    }
-  }, [cuerpoForm, user, edad])
-
-  const resultadoGrasa = useMemo(() => {
-    if (!medidasCuerpo) return null
-    return calcularGrasaCorporal(medidasCuerpo)
-  }, [medidasCuerpo])
-
-  // Sincronizar cuerpoForm cuando llegan medidas del mesociclo
-  useMemo(() => {
-    const ultimo = meso?.historial_medidas?.[meso.historial_medidas.length - 1]
-    if (ultimo?.medidas && Object.keys(cuerpoForm).length === 0) {
-      const base: Record<string, string> = {}
-      Object.entries(ultimo.medidas).forEach(([k, v]) => { base[k] = String(v) })
-      setCuerpoForm(base)
-    }
-  }, [meso])
 
   // La semana N empieza el día 7·(N−1), igual que «Sem N» (antes se abría cada 5 días:
   // docs/arquitectura/mesociclo.md, 1.4). Atrasadas, solo con el ciclo en curso (D2).
@@ -794,61 +787,31 @@ export default function MesocicloPage() {
       const n = parseFloat(v)
       if (!isNaN(n) && n > 0) medidas[k] = n
     })
+    // Lo mismo que enseña la vista previa de la hoja.
+    const calculo = medidasParaGrasa(medidasForm, medidasPrevias, user, edad)
+    const aviso   = avisoSinGrasa(medidasForm, user)
+    const semana  = semanaSeleccionada
 
     agregarMedidas.mutate(
-      { id: meso.id, semana: semanaSeleccionada, mes: mesSeleccionado, medidas },
+      { id: meso.id, semana, mes: mesSeleccionado, medidas },
       { onSuccess: () => {
-        // 1. Sincronizar cuerpoForm con TODOS los campos nuevos
+        // El formulario guardado en el teléfono rellena Cuerpo de DORFIN.
         const newForm: Record<string, string> = {}
         Object.entries(medidas).forEach(([k, v]) => { newForm[k] = String(v) })
-        setCuerpoForm(prev => ({ ...prev, ...newForm }))
-
-        // 2. Guardar medidas actuales en localStorage (fuente de verdad del formulario)
         saveMedidas(newForm)
 
-        // 3. Si hay resultado de grasa calculable con los datos actuales → guardar en historial
-        //    Recalcular con los datos del formulario actualizado (sin esperar re-render)
-        if (user?.sexo && user?.altura && user?.peso && medidas.cuello && medidas.cintura && medidas.abdomen && medidas.cadera) {
-          const n = (k: string) => medidas[k] ?? (cuerpoForm[k] ? Number(cuerpoForm[k]) : undefined)
-          const medidasCalculo: MedidasCorporales = {
-            sexo:             user.sexo as 'hombre' | 'mujer',
-            edad,
-            altura:           user.altura,
-            peso:             medidas.peso_kg ?? user.peso,
-            cuello:           medidas.cuello,
-            cintura:          medidas.cintura,
-            abdomen:          medidas.abdomen,
-            cadera:           medidas.cadera,
-            hombros:          n('hombros'),
-            pecho:            n('pecho'),
-            bicep_der:        n('bicep_der'),
-            bicep_izq:        n('bicep_izq'),
-            muslo_der:        n('muslo_der'),
-            muslo_izq:        n('muslo_izq'),
-            pantorrilla_der:  n('pantorrilla_der'),
-            pantorrilla_izq:  n('pantorrilla_izq'),
-            antebrazo_der:    n('antebrazo_der'),
-            antebrazo_izq:    n('antebrazo_izq'),
-            muneca:           n('muneca'),
-            tobillo:          n('tobillo'),
-            anchura_hombros:  n('anchura_hombros'),
-            anchura_cadera:   n('anchura_cadera'),
-            altura_sentado:   n('altura_sentado'),
-          }
-          const resultado = calcularGrasaCorporal(medidasCalculo)
-          saveHistorial(resultado, medidas, medidas.peso_kg ?? user.peso)
+        // Con las 4 obligatorias y el perfil, la medición de grasa, con el peso del cálculo (D11).
+        if (calculo) {
+          saveHistorial(calcularGrasaCorporal(calculo), medidas, calculo.peso)
+          toast.success('Medidas guardadas 💪')
+        } else {
+          toast.success(`Semana ${semana} guardada. ${aviso}.`, { duration: 6000 })
         }
 
         setShowMedidas(false)
         setMedidasForm({})
       }}
     )
-  }
-
-  function handleGuardarGrasa() {
-    if (!resultadoGrasa || !user?.peso) return
-    saveHistorial(resultadoGrasa, { ...cuerpoForm }, user.peso)
-    setCuerpoTab('resultado')
   }
 
   function handleCreate() {
@@ -936,7 +899,7 @@ export default function MesocicloPage() {
     )
   }
 
-  const colorCat = resultadoGrasa ? getColorCategoria(resultadoGrasa.categoria) : '#39FF14'
+  const colorCat = ultimaGrasa?.categoria ? getColorCategoria(ultimaGrasa.categoria) : '#39FF14'
 
   return (
     <div className="min-h-dvh bg-dorfin-bg pb-nav">
@@ -994,9 +957,9 @@ export default function MesocicloPage() {
                 <button onClick={conRed(() => setShowCreate(true))} className="btn-primary w-full flex items-center justify-center gap-2">
                   <Plus size={16} /> Nuevo mesociclo
                 </button>
-                {/* Extender solo al completarlo: terminado por tiempo, las semanas nuevas también
-                    estarían en el pasado (mesociclo-ciclo-de-vida.md, 1.2). */}
-                {estadoMeso?.motivoFin === 'registros' && (
+                {/* Extender solo al completarlo y si con +4 semanas quedaría en curso: si no, las
+                    semanas nuevas también estarían en el pasado (mesociclo-ciclo-de-vida.md, 1.2 y 11.2). */}
+                {puedeExtender && (
                   <button onClick={() => { setNuevaMeta(meso.meta ?? ''); setShowFinCiclo(true) }}
                     className="w-full mt-2 py-2.5 rounded-xl text-dorfin-muted text-sm border border-dorfin-border">
                     Extender este mesociclo
@@ -1097,20 +1060,25 @@ export default function MesocicloPage() {
                     </button>
                   </div>
 
-                  {!resultadoGrasa ? (
+                  {!ultimaGrasa ? (
                     /* Estado vacío compacto */
                     <div className="flex items-center gap-4 py-2">
                       <div className="flex-1">
-                        <p className="text-dorfin-text text-sm font-semibold">Sin medidas registradas</p>
-                        <p className="text-dorfin-faint text-xs mt-0.5">Registra cuello, cintura, abdomen y cadera para activar el análisis</p>
+                        <p className="text-dorfin-text text-sm font-semibold">Aún no hay % de grasa</p>
+                        <p className="text-dorfin-faint text-xs mt-0.5">Se calcula con cuello, cintura, abdomen y cadera, y tu sexo, altura y peso</p>
                       </div>
-                      <button onClick={() => setShowCuerpoPage(true)}
+                      <button onClick={() => { setCuerpoEnMedidas(true); setShowCuerpoPage(true) }}
                         className="flex-none flex items-center gap-1.5 btn-primary text-xs px-4 py-2">
-                        <Plus size={13} /> Iniciar
+                        <Plus size={13} /> Registrar medidas
                       </button>
                     </div>
                   ) : (
                     <>
+                      {diaUltimaGrasa && (
+                        <p className="text-dorfin-faint text-[10px] mb-2">
+                          Medido el {format(parseISO(diaUltimaGrasa), 'd MMM', { locale: es })}
+                        </p>
+                      )}
                       {/* Stats compactos en fila */}
                       <div className="grid grid-cols-3 gap-2 mb-3">
                         {/* Grasa */}
@@ -1118,19 +1086,21 @@ export default function MesocicloPage() {
                           style={{ background: `linear-gradient(135deg, ${colorCat}15 0%, rgba(26,21,48,0.9) 100%)`, border: `1px solid ${colorCat}30` }}>
                           <p className="text-dorfin-faint text-[9px] uppercase tracking-wide">Grasa</p>
                           <p className="font-display text-2xl leading-tight mt-0.5" style={{ color: colorCat }}>
-                            {resultadoGrasa.porcentaje}<span className="text-xs">%</span>
+                            {ultimaGrasa.grasa}<span className="text-xs">%</span>
                           </p>
-                          <p className="text-[8px] font-bold mt-0.5 px-1.5 py-0.5 rounded-full inline-block"
-                            style={{ color: colorCat, backgroundColor: `${colorCat}20` }}>
-                            {resultadoGrasa.confianza}% conf.
-                          </p>
+                          {ultimaGrasa.confianza != null && (
+                            <p className="text-[8px] font-bold mt-0.5 px-1.5 py-0.5 rounded-full inline-block"
+                              style={{ color: colorCat, backgroundColor: `${colorCat}20` }}>
+                              {ultimaGrasa.confianza}% conf.
+                            </p>
+                          )}
                         </div>
 
                         {/* Masa muscular */}
                         <div className="card p-3">
                           <p className="text-dorfin-faint text-[9px] uppercase tracking-wide">Muscular</p>
                           <p className="font-display text-2xl text-dorfin-green leading-tight mt-0.5">
-                            {resultadoGrasa.masaMuscular}<span className="text-xs"> kg</span>
+                            {ultimaGrasa.masaMuscular ?? '—'}{ultimaGrasa.masaMuscular != null && <span className="text-xs"> kg</span>}
                           </p>
                           <p className="text-dorfin-faint text-[9px] mt-0.5">estimado</p>
                         </div>
@@ -1139,12 +1109,14 @@ export default function MesocicloPage() {
                         <div className="card p-3">
                           <p className="text-dorfin-faint text-[9px] uppercase tracking-wide">Categoría</p>
                           <p className="text-[11px] font-bold leading-tight mt-1" style={{ color: colorCat }}>
-                            {resultadoGrasa.categoria}
+                            {ultimaGrasa.categoria ?? '—'}
                           </p>
-                          <div className="flex items-center gap-1 mt-1">
-                            <div className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: colorCat }} />
-                            <p className="text-dorfin-faint text-[8px]">± {resultadoGrasa.margenError}%</p>
-                          </div>
+                          {ultimaGrasa.margenError != null && (
+                            <div className="flex items-center gap-1 mt-1">
+                              <div className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: colorCat }} />
+                              <p className="text-dorfin-faint text-[8px]">± {ultimaGrasa.margenError}%</p>
+                            </div>
+                          )}
                         </div>
                       </div>
 
@@ -1295,7 +1267,7 @@ export default function MesocicloPage() {
             isPending={agregarMedidas.isPending}
             user={user}
             edad={edad}
-            cuerpoFormPrevio={cuerpoForm}
+            medidasPrevias={medidasPrevias}
           />}
         </AnimatePresence>
 
@@ -1434,7 +1406,8 @@ export default function MesocicloPage() {
             className="fixed inset-0 z-[80]"
           >
             <CuerpoDorfinPage
-              onClose={() => setShowCuerpoPage(false)}
+              onClose={() => { setShowCuerpoPage(false); setCuerpoEnMedidas(false) }}
+              tabInicial={cuerpoEnMedidas ? 'medidas' : undefined}
               medidasMeso={
                 meso?.historial_medidas?.length
                   ? (meso.historial_medidas[meso.historial_medidas.length - 1].medidas ?? null)
