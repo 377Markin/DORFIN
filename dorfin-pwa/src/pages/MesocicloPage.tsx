@@ -15,7 +15,7 @@ import { fechaLocal } from '@/lib/sync/cola'
 import { fechaDeMedicion } from '@/lib/grasaServidor'
 import { mensajeDelServidor } from '@/lib/api/errores'
 import { confirmar } from '@/lib/confirmacion'
-import { estadoMesociclo, proximaMedicion, textoProximaMedicion, DIAS_POR_SEMANA } from '@/lib/mesociclo'
+import { estadoMesociclo, proximaMedicion, textoProximaMedicion, sePuedeExtender, DIAS_POR_SEMANA } from '@/lib/mesociclo'
 import toast from 'react-hot-toast'
 import { calcularGrasaCorporal, validarMedidas, type MedidasCorporales } from '@/lib/bodyfat'
 import { CampoMedidaUnificado, ModalAyudaMedida, GRUPOS_MEDIDAS, CAMPOS_OBLIGATORIOS } from '@/components/medidas'
@@ -711,6 +711,7 @@ export default function MesocicloPage() {
   const semanasRegistradas = estadoMeso?.semanasRegistradas.size ?? 0
   const progress        = Math.round((semanasRegistradas / duracionSemanas) * 100)
   const cicloTerminado  = estadoMeso?.terminado ?? false
+  const puedeExtender   = !!meso && sePuedeExtender(meso, hoy)
   const enCurso         = !!estadoMeso && !estadoMeso.terminado
   const ultimoDia       = estadoMeso ? format(parseISO(estadoMeso.ultimoDia), 'd MMM', { locale: es }) : ''
   const textoProxima    = meso && estadoMeso ? textoProximaMedicion(proximaMedicion(meso, estadoMeso)) : null
@@ -956,9 +957,9 @@ export default function MesocicloPage() {
                 <button onClick={conRed(() => setShowCreate(true))} className="btn-primary w-full flex items-center justify-center gap-2">
                   <Plus size={16} /> Nuevo mesociclo
                 </button>
-                {/* Extender solo al completarlo: terminado por tiempo, las semanas nuevas también
-                    estarían en el pasado (mesociclo-ciclo-de-vida.md, 1.2). */}
-                {estadoMeso?.motivoFin === 'registros' && (
+                {/* Extender solo al completarlo y si con +4 semanas quedaría en curso: si no, las
+                    semanas nuevas también estarían en el pasado (mesociclo-ciclo-de-vida.md, 1.2 y 11.2). */}
+                {puedeExtender && (
                   <button onClick={() => { setNuevaMeta(meso.meta ?? ''); setShowFinCiclo(true) }}
                     className="w-full mt-2 py-2.5 rounded-xl text-dorfin-muted text-sm border border-dorfin-border">
                     Extender este mesociclo

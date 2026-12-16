@@ -144,6 +144,7 @@ describe('2. Avisos de error', () => {
 
   it('si extender el mesociclo falla, se muestra el mensaje del servidor', async () => {
     const aviso = vi.spyOn(toast, 'error')
+    ahora('2026-12-13T17:00:00Z') // con el reloj real, desde feb-2027 ni +4 semanas lo dejarían en curso
     estado.meso = {
       ...MESO, duracion_semanas: 8,
       historial_medidas: Array.from({ length: 8 }, (_, i) => ({ fecha: '2026-12-01', semana: i + 1, mes: 1, medidas: {} })),
@@ -286,6 +287,27 @@ describe('5. Ciclo de vida', () => {
     expect(screen.getByRole('button', { name: /nuevo mesociclo/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /extender este mesociclo/i })).toBeInTheDocument()
     expect(screen.getByText(/Progresión/)).toBeInTheDocument()
+  })
+
+  // «Extender» solo si con la menor extensión (4 semanas) el ciclo quedaría en curso: si no, quedaría
+  // terminado al instante y el servidor responde 409 (mesociclo-ciclo-de-vida.md, 11.2).
+  const completadoDesde = (inicio: string) =>
+    ({ ...MESO, fecha_inicio: inicio, duracion_semanas: 4, historial_medidas: [1, 2, 3, 4].map(semana) })
+
+  it('completado hace tiempo: con +4 semanas ya habría terminado (último día 12-12) → no ofrece extender', () => {
+    ahora(HOY)
+    estado.meso = completadoDesde('2026-10-18')
+    pintar(<MesocicloPage />)
+    expect(screen.getByText('¡CICLO COMPLETADO!')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /extender este mesociclo/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /nuevo mesociclo/i })).toBeInTheDocument()
+  })
+
+  it('con +4 semanas el último día sería hoy (13-12) → sí ofrece extender', () => {
+    ahora(HOY)
+    estado.meso = completadoDesde('2026-10-19')
+    pintar(<MesocicloPage />)
+    expect(screen.getByRole('button', { name: /extender este mesociclo/i })).toBeInTheDocument()
   })
 
   it('en curso, «Empezar otro mesociclo» pide confirmación y abre el formulario', async () => {

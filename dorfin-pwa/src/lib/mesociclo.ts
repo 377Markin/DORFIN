@@ -63,6 +63,22 @@ export function estadoMesociclo(meso: Mesociclo, hoy: string = fechaLocal()): Es
   }
 }
 
+/** La menor extensión que ofrece «¿Qué sigue?» (SEMANAS_EXTRA del servidor). */
+export const EXTENSION_MINIMA = 4
+
+/** El estado que tendría con `semanasExtra` semanas más, con la misma regla (sin tocar el ciclo). */
+export function estadoTrasExtender(meso: Mesociclo, semanasExtra: number, hoy: string = fechaLocal()): EstadoMesociclo {
+  const duracion = (meso.duracion_semanas || DURACION_POR_DEFECTO) + semanasExtra
+  return estadoMesociclo({ ...meso, duracion_semanas: duracion }, hoy)
+}
+
+/** «Extender» solo con el ciclo completado y si con la menor extensión quedaría en curso: si no,
+ * terminaría al instante y el servidor responde 409 (mesociclo-ciclo-de-vida.md, 11.2). */
+export function sePuedeExtender(meso: Mesociclo, hoy: string = fechaLocal()): boolean {
+  return estadoMesociclo(meso, hoy).motivoFin === 'registros'
+    && !estadoTrasExtender(meso, EXTENSION_MINIMA, hoy).terminado
+}
+
 export type ProximaMedicion =
   | { tipo: 'pendiente'; semana: number } // una semana pasada sin registrar
   | { tipo: 'hoy' }                       // la semana actual está abierta y sin registrar
