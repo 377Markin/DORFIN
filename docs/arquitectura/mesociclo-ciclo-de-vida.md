@@ -578,3 +578,9 @@ Sin cambio de esquema ni de la forma de las respuestas guardadas (no se sube `VE
   Siguen a la respuesta más reciente; antes se fijaban la primera vez. Ya no se acumulan durante la
   sesión: son las de la última semana registrada.
 - Pruebas: `tests/test_mesociclo.py` (extender) y `dorfin-pwa/src/tests/medidas-b1.test.tsx`.
+
+### 11.3 Pendiente para B2 (anotado el 15-12-2026)
+
+1. **El peso de la hoja semanal no valida 0 < peso ≤ 400.** B2 (hoja única) debe usar la misma
+   validación que «Peso de hoy» (una sola función compartida) y una prueba que lo cubra. Hoy, con 450,
+   la subida lo convierte en 0 en `mediciones_grasa.peso`.
