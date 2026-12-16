@@ -560,7 +560,7 @@ describe('Caché por usuario, cierre de sesión y versión', () => {
     expect(debePersistir(q('routines', 'success', Date.now() - MAX_EDAD_CACHE_MS - 1))).toBe(false)
   })
 
-  it('la base local pasa de la versión 1 a la actual (3) sin perder las series pendientes', async () => {
+  it('la base local pasa de la versión 1 a la actual (4) sin perder las series pendientes', async () => {
     db.close()
     await Dexie.delete('dorfin')
     const v1 = new Dexie('dorfin')
@@ -570,13 +570,13 @@ describe('Caché por usuario, cierre de sesión y versión', () => {
     v1.close()
 
     await db.open()
-    expect(db.verno).toBe(3)
+    expect(db.verno).toBe(4)
     expect(await db.series_pendientes.get('id-v1')).toMatchObject({ usuario_id: 7 })
     await db.cache_consultas.put({ clave: 'rq-u7', usuario_id: 7, cliente: { buster: '1', timestamp: 1, clientState: { queries: [], mutations: [] } } })
     expect(await db.cache_consultas.count()).toBe(1)
   })
 
-  it('de la versión 2 a la 3 (días completados, ciclo-entrenamiento.md 7.1) no se pierden series ni la copia', async () => {
+  it('de la versión 2 a la actual (días completados, ciclo-entrenamiento.md 7.1) no se pierden series ni la copia', async () => {
     db.close()
     await Dexie.delete('dorfin')
     const v2 = new Dexie('dorfin')
@@ -587,10 +587,31 @@ describe('Caché por usuario, cierre de sesión y versión', () => {
     v2.close()
 
     await db.open()
-    expect(db.verno).toBe(3)
+    expect(db.verno).toBe(4)
     expect(await db.series_pendientes.get('id-v2')).toMatchObject({ usuario_id: 7 })
     expect(await db.cache_consultas.get('rq-u7')).toMatchObject({ usuario_id: 7 })
     expect(await db.completados_pendientes.count()).toBe(0)
+  })
+
+  it('de la versión 3 a la 4 (medidas del mesociclo, mesociclo-ciclo-de-vida.md D9) no se pierde ninguna cola', async () => {
+    db.close()
+    await Dexie.delete('dorfin')
+    const v3 = new Dexie('dorfin')
+    v3.version(3).stores({
+      series_pendientes: '&id_cliente, usuario_id, creada_en',
+      cache_consultas: '&clave, usuario_id',
+      completados_pendientes: '&id_cliente, usuario_id, creada_en',
+    })
+    await v3.open()
+    await v3.table('series_pendientes').add({ id_cliente: 'id-v3', usuario_id: 7, creada_en: 1, estado: 'pendiente' })
+    await v3.table('completados_pendientes').add({ id_cliente: 'dia-v3', usuario_id: 7, creada_en: 1, estado: 'pendiente' })
+    v3.close()
+
+    await db.open()
+    expect(db.verno).toBe(4)
+    expect(await db.series_pendientes.get('id-v3')).toMatchObject({ usuario_id: 7 })
+    expect(await db.completados_pendientes.get('dia-v3')).toMatchObject({ usuario_id: 7 })
+    expect(await db.medidas_pendientes.count()).toBe(0)
   })
 })
 

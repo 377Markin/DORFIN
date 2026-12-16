@@ -146,6 +146,8 @@ export interface MedidaSnapshot {
   semana: number
   mes: number
   medidas: Record<string, number>
+  /** El de su medición de grasa (mesociclo-ciclo-de-vida.md, 10.3); las antiguas no lo tienen. */
+  id_cliente?: string
 }
 
 export interface Mesociclo {

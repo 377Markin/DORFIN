@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from typing import List
+import re
 from datetime import date
 
 from app.schemas.training import (
@@ -10,7 +11,9 @@ from app.schemas.training import (
 from app.models.mesociclo import Mesociclo
 from app.utils.deps import get_db, get_current_user
 from app.utils.zona_horaria import hoy_usuario
-from app.utils.mesociclo_estado import estado_mesociclo, estado_tras_extender
+from app.utils.mesociclo_estado import (
+    DURACION_POR_DEFECTO, estado_mesociclo, estado_tras_extender, inicio_de, numero_de_semana,
+)
 from app.models.user import User
 
 router = APIRouter(prefix="/mesociclos", tags=["Mesociclos"])
@@ -94,6 +97,13 @@ def get_mesociclo(
         raise HTTPException(status_code=404, detail="Mesociclo no encontrado")
     return _respuesta(meso, hoy)
 
+def _invalido(campo: str, msg: str) -> HTTPException:
+    return HTTPException(status_code=422, detail=[{"type": "valor_invalido", "loc": ["body", campo], "msg": msg}])
+
+
+FECHA_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
 @router.post("/{meso_id}/medidas", response_model=MesocicloResponse)
 def agregar_medidas(
     meso_id: int,
@@ -102,7 +112,15 @@ def agregar_medidas(
     current_user: User = Depends(get_current_user),
     hoy: date = Depends(hoy_usuario),
 ):
-    """Agrega un snapshot de medidas corporales al historial."""
+    """Agrega un snapshot de medidas corporales al historial (mesociclo-ciclo-de-vida.md, D2, D9, D10).
+
+    - `semana` es obligatoria: 1…duración y no posterior a la semana de la fecha de la medición.
+    - `fecha`: el día del teléfono en que se midió (YYYY-MM-DD); sin ella, el «hoy» del usuario. Con
+      esa fecha, y no con la de la subida, se decide si el ciclo estaba en curso: una medida tomada sin
+      red el último día cuenta aunque llegue al día siguiente (D9).
+    - `id_cliente`: idempotente. Un reenvío de la misma medición responde 200 sin duplicarla.
+    - Una semana ya registrada (con otra medición) → 409: conserva su primer registro (D10).
+    """
     meso = (
         db.query(Mesociclo)
         .filter(Mesociclo.id == meso_id, Mesociclo.usuario_id == current_user.id)
@@ -110,22 +128,59 @@ def agregar_medidas(
     )
     if not meso:
         raise HTTPException(status_code=404, detail="Mesociclo no encontrado")
-    # D2: semanas atrasadas solo mientras el ciclo está en curso; terminado, su historial no cambia.
-    estado = estado_mesociclo(meso, hoy)
+
+    id_cliente = body.get("id_cliente")
+    if id_cliente is not None and not (isinstance(id_cliente, str) and 0 < len(id_cliente) <= 64):
+        raise _invalido("id_cliente", "id_cliente debe ser un texto de 1 a 64 caracteres.")
+    historial = list(meso.historial_medidas or [])
+    if id_cliente and any(isinstance(h, dict) and h.get("id_cliente") == id_cliente for h in historial):
+        return _respuesta(meso, hoy)  # la misma medición, reenviada por la cola
+
+    semana = numero_de_semana(body.get("semana"))
+    if semana is None:
+        raise _invalido("semana", "Falta la semana de la medición (un número entero).")
+    fecha = body.get("fecha", None)
+    if fecha is None:
+        fecha_medicion = hoy
+    else:
+        if not (isinstance(fecha, str) and FECHA_ISO.match(fecha)):
+            raise _invalido("fecha", "La fecha de la medición debe ser YYYY-MM-DD.")
+        try:
+            fecha_medicion = date.fromisoformat(fecha)
+        except ValueError:
+            raise _invalido("fecha", "La fecha de la medición no existe.")
+    if fecha_medicion > hoy:
+        raise _invalido("fecha", "La fecha de la medición no puede ser posterior a hoy.")
+    inicio = inicio_de(meso)
+    if fecha_medicion < inicio:
+        raise _invalido("fecha", f"La medición es anterior al inicio del mesociclo ({inicio.strftime('%d-%m-%Y')}).")
+
+    # D2 con la fecha de la medición (D9): semanas atrasadas solo mientras el ciclo estaba en curso.
+    estado = estado_mesociclo(meso, fecha_medicion)
     if estado["terminado"]:
         ultimo = date.fromisoformat(estado["ultimo_dia"]).strftime("%d-%m-%Y")
         mensaje = ("Este mesociclo ya tiene todas sus semanas registradas."
                    if estado["motivo_fin"] == "registros"
                    else f"Este mesociclo terminó el {ultimo}: ya no se pueden registrar semanas.")
         raise HTTPException(status_code=409, detail=mensaje)
+    duracion = meso.duracion_semanas or DURACION_POR_DEFECTO
+    if not 1 <= semana <= duracion:
+        raise _invalido("semana", f"La semana debe estar entre 1 y {duracion}.")
+    if semana > estado["semana_actual"]:
+        raise _invalido("semana", (
+            f"La semana {semana} aún no había empezado el {fecha_medicion.strftime('%d-%m-%Y')} "
+            f"(era la semana {estado['semana_actual']})."))
+    if semana in estado["semanas_registradas"]:
+        raise HTTPException(status_code=409, detail=f"La semana {semana} ya está registrada.")
 
     snapshot = {
-        "fecha": str(hoy),  # fecha del usuario, no la del servidor (UTC)
-        "semana": body.get("semana", 1),
+        "fecha": fecha_medicion.isoformat(),  # día del teléfono al medir, no el de la subida (UTC)
+        "semana": semana,
         "mes": body.get("mes", 1),
         "medidas": body.get("medidas", {}),
     }
-    historial = list(meso.historial_medidas or [])
+    if id_cliente:
+        snapshot["id_cliente"] = id_cliente
     historial.append(snapshot)
     meso.historial_medidas = historial
     db.commit()

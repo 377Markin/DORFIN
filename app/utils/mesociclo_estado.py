@@ -20,13 +20,25 @@ def semanas_registradas(meso) -> list[int]:
     duracion = meso.duracion_semanas or DURACION_POR_DEFECTO
     semanas = set()
     for h in meso.historial_medidas or []:
-        try:
-            s = int(h.get("semana"))
-        except (AttributeError, TypeError, ValueError):
-            continue
-        if 1 <= s <= duracion:
+        s = numero_de_semana(h.get("semana") if isinstance(h, dict) else None)
+        if s is not None and 1 <= s <= duracion:
             semanas.add(s)
     return sorted(semanas)
+
+
+def numero_de_semana(valor) -> int | None:
+    """Un número entero (o su texto, «2»); None si no lo es. Como Number() + Number.isInteger en la
+    PWA: 2.5 no es la semana 2 (antes, int(2.5) la contaba). Ver tests/casos_mesociclo_estado.json."""
+    if isinstance(valor, bool) or valor is None:
+        return None
+    if isinstance(valor, str):
+        try:
+            valor = float(valor.strip())
+        except ValueError:
+            return None
+    if isinstance(valor, (int, float)) and float(valor).is_integer():
+        return int(valor)
+    return None
 
 
 def estado_mesociclo(meso, hoy: date) -> dict:

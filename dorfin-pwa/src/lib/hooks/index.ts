@@ -241,17 +241,8 @@ export function useCreateMesociclo() {
   })
 }
 
-export function useAgregarMedidas() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: ({ id, semana, mes, medidas }: { id: number; semana: number; mes: number; medidas: Record<string, number> }) =>
-      mesociclosApi.agregarMedidas(id, semana, mes, medidas),
-    // El aviso de éxito lo da la pantalla: dice si se calculó el % de grasa (mesociclo-ciclo-de-vida.md, D6).
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['mesociclo-activo'] }),
-    // Con el mensaje del servidor: el 409 de un ciclo terminado o el 422 (M4).
-    onError: (e) => toast.error(mensajeDelServidor(e, 'Error al guardar medidas')),
-  })
-}
+// Las medidas del mesociclo ya no van por una mutación: se guardan en la cola del teléfono y suben
+// desde ahí (registrarMedida en @/lib/sync; mesociclo-ciclo-de-vida.md, D9).
 // ── Grasa corporal ───────────────────────────────────────────
 // Toda la persistencia de composición corporal vive en localStorage
 // con claves por usuario para evitar mezcla de datos.
@@ -359,7 +350,9 @@ export function useGrasaCorporal() {
   // Recibe:
   //   resultado → ResultadoGrasa calculado por bodyfat.ts
   //   medidas   → Record<string, number> con todos los campos del formulario
-  //   peso      → número en kg (del perfil del usuario)
+  //   peso      → número en kg (el escrito en la medición o el del perfil, D11)
+  //   medicion  → opcional: id_cliente y momento de la medición, los mismos que lleva la semana
+  //               del mesociclo (mesociclo-ciclo-de-vida.md, 10.3: una medición, un id_cliente)
   //
   // Guarda un snapshot completo para que en el futuro se pueda
   // reconstruir cualquier medición histórica campo por campo.
@@ -367,7 +360,9 @@ export function useGrasaCorporal() {
     resultado: ResultadoGrasa,
     medidas:   Record<string, number | string>,
     peso:      number,
+    medicion?: { id_cliente: string; momento: Date },
   ) => {
+    const momento = medicion?.momento ?? new Date()
     try {
       const hist = getHistorial()
 
@@ -379,7 +374,7 @@ export function useGrasaCorporal() {
       }
 
       const entrada: EntradaHistorial = {
-        fecha:   fechaLocal(),  // del teléfono: toISOString() da la de UTC (de noche, mañana)
+        fecha:   fechaLocal(momento),  // del teléfono: toISOString() da la de UTC (de noche, mañana)
         peso,
 
         // Resultado del cálculo
@@ -406,8 +401,8 @@ export function useGrasaCorporal() {
         medidas: medidasNum,
 
         // Para el servidor (perfil.md, 9.3): id aleatorio y el momento exacto de la medición.
-        id_cliente: nuevoIdCliente(),
-        creada_en:  new Date().toISOString(),
+        id_cliente: medicion?.id_cliente ?? nuevoIdCliente(),
+        creada_en:  momento.toISOString(),
       }
 
       hist.push(entrada)
