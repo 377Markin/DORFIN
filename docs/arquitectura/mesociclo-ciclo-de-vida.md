@@ -551,7 +551,11 @@ verdad debe cerrar la incidencia.
 Sin cambio de esquema ni de la forma de las respuestas guardadas (no se sube `VERSION_CACHE`).
 
 - **Servidor:** `POST /mesociclos/{id}/extender` responde **409** con mensaje si el ciclo terminó por
-  tiempo (11.1, punto 1).
+  tiempo (11.1, punto 1) **o si con la duración nueva ya habría terminado**. Ejemplo: un ciclo de 4
+  semanas completado hace meses, con +4 semanas, quedaría cerrado al instante y sin poder registrar las
+  semanas nuevas. Se calcula con la misma regla de estado (`estado_tras_extender`).
+- **«Extender» en la PWA:** solo con el ciclo completado y si con la menor extensión (4 semanas)
+  quedaría en curso (`sePuedeExtender`, con `estadoMesociclo`). Si no, solo «Nuevo mesociclo».
 - **Tarjeta (D7, sección 9 punto 13):** lee solo `getUltimaMedicion()` (teléfono + servidor) y muestra
   «Medido el 13 dic». Ya no calcula con las medidas semanales. Sin ninguna medición: «Aún no hay % de
   grasa» y «Registrar medidas», que abre Cuerpo de DORFIN en la pestaña Medidas. Desaparecen
@@ -568,6 +572,8 @@ Sin cambio de esquema ni de la forma de las respuestas guardadas (no se sube `VE
   de DORFIN tiene ahora un campo «Peso de hoy» (vacío = el del perfil). El peso escrito entra en el
   cálculo, en `mediciones_grasa.peso` y en `medidas.peso_kg`. `users.peso` no se toca. Un `peso_kg`
   antiguo del formulario guardado no se usa para rellenar ese campo.
+  «Peso de hoy» admite 0 < peso ≤ 400, como el servidor y «Nuevo mesociclo». Fuera de rango avisa y no
+  calcula ni guarda; antes, 0 o un negativo se cambiaban en silencio por el peso del perfil.
 - **9.14:** las medidas previas de la hoja son un valor derivado del mesociclo (`useMemo` sin efectos).
   Siguen a la respuesta más reciente; antes se fijaban la primera vez. Ya no se acumulan durante la
   sesión: son las de la última semana registrada.
