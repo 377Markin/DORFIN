@@ -846,40 +846,44 @@ export default function MesocicloPage() {
                   disabled={bloqueadas || (!tieneSnap && !puede)}
                   className="flex flex-col items-center w-full"
                 >
-                  <motion.div
-                    initial={{ scale: 0.8, opacity: 0 }}
-                    animate={{ scale: esCurrent && puede ? 1.12 : 1, opacity: 1 }}
-                    transition={{ delay: i * 0.06 }}
-                    className={`relative flex flex-col items-center justify-center rounded-full border-[3px] transition-all active:scale-95
-                      ${esCurrent && puede
-                        ? 'w-[72px] h-[72px] border-dorfin-green bg-dorfin-green shadow-glow'
-                        : tieneSnap
-                        ? 'w-[60px] h-[60px] border-dorfin-green bg-dorfin-green/15'
-                        : faltante
-                        ? `w-[60px] h-[60px] border-dashed border-amber-400/70 bg-dorfin-surface ${puede ? '' : 'cursor-not-allowed'}`
-                        : puede
-                        ? 'w-[60px] h-[60px] border-dorfin-border bg-dorfin-surface'
-                        : 'w-[60px] h-[60px] border-dorfin-border/30 bg-dorfin-surface/30 opacity-50'
-                      }`}
-                  >
-                    {tieneSnap && (
-                      <div className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-dorfin-green border-2 border-dorfin-card flex items-center justify-center shadow-glow">
-                        <Check size={10} className="text-dorfin-bg" />
-                      </div>
-                    )}
-                    {!tieneSnap && !puede && !faltante && semana > 1 && !bloqueadas && (
-                      <Lock size={12} className="text-dorfin-apagado mb-0.5" />
-                    )}
-                    <span className={`text-[8px] font-semibold tracking-widest uppercase leading-none
-                      ${esCurrent && puede ? 'text-dorfin-bg' : tieneSnap ? 'text-dorfin-green' : 'text-dorfin-muted'}`}>
-                      SEMANA
-                    </span>
-                    {/* En la actual (relleno verde) el número va siempre oscuro, también registrada (D-S4). */}
-                    <span className={`font-display leading-none
-                      ${esCurrent && puede ? 'text-[32px] text-dorfin-bg' : `text-[28px] ${tieneSnap ? 'text-dorfin-green' : 'text-dorfin-faint'}`}`}>
-                      {semana}
-                    </span>
-                  </motion.div>
+                  {/* Todos los círculos en 72 px (el alto de la actual), alineados arriba como antes:
+                      los círculos no se mueven y todas las etiquetas quedan a la misma altura. */}
+                  <div className="h-[72px] flex items-start justify-center">
+                    <motion.div
+                      initial={{ scale: 0.8, opacity: 0 }}
+                      animate={{ scale: esCurrent && puede ? 1.12 : 1, opacity: 1 }}
+                      transition={{ delay: i * 0.06 }}
+                      className={`relative flex flex-col items-center justify-center rounded-full border-[3px] transition-all active:scale-95
+                        ${esCurrent && puede
+                          ? 'w-[72px] h-[72px] border-dorfin-green bg-dorfin-green shadow-glow'
+                          : tieneSnap
+                          ? 'w-[60px] h-[60px] border-dorfin-green bg-dorfin-green/15'
+                          : faltante
+                          ? `w-[60px] h-[60px] border-dashed border-amber-400/70 bg-dorfin-surface ${puede ? '' : 'cursor-not-allowed'}`
+                          : puede
+                          ? 'w-[60px] h-[60px] border-dorfin-border bg-dorfin-surface'
+                          : 'w-[60px] h-[60px] border-dorfin-border/30 bg-dorfin-surface/30 opacity-50'
+                        }`}
+                    >
+                      {tieneSnap && (
+                        <div className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-dorfin-green border-2 border-dorfin-card flex items-center justify-center shadow-glow">
+                          <Check size={10} className="text-dorfin-bg" />
+                        </div>
+                      )}
+                      {!tieneSnap && !puede && !faltante && semana > 1 && !bloqueadas && (
+                        <Lock size={12} className="text-dorfin-apagado mb-0.5" />
+                      )}
+                      <span className={`text-[8px] font-semibold tracking-widest uppercase leading-none
+                        ${esCurrent && puede ? 'text-dorfin-bg' : tieneSnap ? 'text-dorfin-green' : 'text-dorfin-muted'}`}>
+                        SEMANA
+                      </span>
+                      {/* En la actual (relleno verde) el número va siempre oscuro, también registrada (D-S4). */}
+                      <span className={`font-display leading-none
+                        ${esCurrent && puede ? 'text-[32px] text-dorfin-bg' : `text-[28px] ${tieneSnap ? 'text-dorfin-green' : 'text-dorfin-faint'}`}`}>
+                        {semana}
+                      </span>
+                    </motion.div>
+                  </div>
                   {/* Siempre reserva dos líneas: la fila no salta al aparecer «Pendiente de subir». */}
                   <span className={`mt-2 min-h-[28px] max-w-full text-[11px] font-medium leading-tight text-center ${etiqueta?.color ?? ''}`}>
                     {etiqueta?.texto}
