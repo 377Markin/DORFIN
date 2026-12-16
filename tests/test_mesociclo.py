@@ -307,3 +307,105 @@ def test_se_extiende_si_con_la_duracion_nueva_sigue_en_curso(client, usuario, ho
                     headers=_h(usuario))
     assert r.status_code == 200, r.text
     assert (r.json()["duracion_semanas"], r.json()["terminado"], r.json()["ultimo_dia"]) == (20, False, "2027-02-17")
+
+
+# ── B2: semana validada, fecha de la medición e idempotencia (mesociclo-ciclo-de-vida.md, D9, D10,
+#    11.1 punto 2) ──
+def _medida(client, usuario, meso_id, **cuerpo):
+    return client.post(f"/mesociclos/{meso_id}/medidas", headers=_h(usuario),
+                       json={"mes": 1, "medidas": {"cintura": 80}, **cuerpo})
+
+
+def test_medidas_sin_semana_es_422(client, usuario, hoy_fijo):
+    """Antes, sin «semana» se guardaba como la 1 (body.get("semana", 1))."""
+    meso = _crear(client, usuario, fecha_inicio="2026-11-29").json()
+    r = _medida(client, usuario, meso["id"])
+    assert r.status_code == 422, r.text
+    assert "semana" in _mensajes(r)
+    assert _actual(client, usuario)["historial_medidas"] == []
+
+
+@pytest.mark.parametrize("semana", [0, 13, -1, "x", 2.5, None])
+def test_medidas_con_semana_fuera_del_ciclo_es_422(client, usuario, hoy_fijo, semana):
+    meso = _crear(client, usuario, fecha_inicio="2026-11-29").json()   # 12 semanas
+    r = _medida(client, usuario, meso["id"], semana=semana)
+    assert r.status_code == 422, r.text
+    assert _actual(client, usuario)["historial_medidas"] == []
+
+
+def test_medidas_de_una_semana_futura_es_422(client, usuario, hoy_fijo):
+    meso = _crear(client, usuario, fecha_inicio="2026-12-01").json()   # hoy, semana 2
+    r = _medida(client, usuario, meso["id"], semana=3)
+    assert r.status_code == 422, r.text
+    assert "semana 3" in _mensajes(r)
+
+
+def test_sin_fecha_cuenta_el_dia_del_usuario(client, usuario, hoy_fijo):
+    meso = _crear(client, usuario, fecha_inicio="2026-12-01").json()
+    r = _medida(client, usuario, meso["id"], semana=2, id_cliente="medida-ficticia-1")
+    assert r.status_code == 200, r.text
+    snap = r.json()["historial_medidas"][0]
+    assert (snap["fecha"], snap["semana"], snap["id_cliente"]) == (HOY, 2, "medida-ficticia-1")
+
+
+def test_misma_medida_dos_veces_guarda_una(client, usuario, hoy_fijo):
+    """La cola reintenta con el mismo id_cliente: el reenvío responde 200 sin duplicar."""
+    meso = _crear(client, usuario, fecha_inicio="2026-12-01").json()
+    for _ in range(2):
+        r = _medida(client, usuario, meso["id"], semana=2, id_cliente="medida-ficticia-2")
+        assert r.status_code == 200, r.text
+    assert len(_actual(client, usuario)["historial_medidas"]) == 1
+
+
+def test_reenvio_de_la_medida_que_completo_el_ciclo_es_200(client, usuario, hoy_fijo):
+    """La respuesta se perdió y la cola la reenvía: el ciclo ya está completado, pero es la misma."""
+    meso = _de_4_semanas(client, usuario, "2026-11-20")
+    for s in (1, 2, 3, 4):
+        assert _medida(client, usuario, meso["id"], semana=s, id_cliente=f"medida-ficticia-s{s}").status_code == 200
+    r = _medida(client, usuario, meso["id"], semana=4, id_cliente="medida-ficticia-s4")
+    assert r.status_code == 200, r.text
+    assert len(r.json()["historial_medidas"]) == 4
+
+
+def test_semana_ya_registrada_con_otra_medida_es_409(client, usuario, hoy_fijo):
+    """D10: la semana conserva su primer registro."""
+    meso = _crear(client, usuario, fecha_inicio="2026-12-01").json()
+    assert _medida(client, usuario, meso["id"], semana=2, id_cliente="medida-ficticia-a").status_code == 200
+    r = _medida(client, usuario, meso["id"], semana=2, id_cliente="medida-ficticia-b")
+    assert r.status_code == 409, r.text
+    assert "semana 2 ya está registrada" in _mensajes(r)
+    assert [h["id_cliente"] for h in _actual(client, usuario)["historial_medidas"]] == ["medida-ficticia-a"]
+
+
+def test_medida_sin_red_el_ultimo_dia_se_acepta_al_dia_siguiente(client, usuario, hoy_fijo):
+    """D9: cuenta la fecha local de la medición. Último día 12-12; llega el 13-12, ya terminado."""
+    meso = _de_4_semanas(client, usuario, "2026-11-15")
+    assert _actual(client, usuario)["motivo_fin"] == "tiempo"
+    r = _medida(client, usuario, meso["id"], semana=4, fecha="2026-12-12", id_cliente="medida-ficticia-3")
+    assert r.status_code == 200, r.text
+    snap = r.json()["historial_medidas"][0]
+    assert (snap["fecha"], snap["semana"]) == ("2026-12-12", 4)
+    assert r.json()["semanas_registradas"] == [4]
+
+
+def test_medida_de_un_dia_ya_terminado_sigue_siendo_409(client, usuario, hoy_fijo):
+    meso = _de_4_semanas(client, usuario, "2026-11-14")                 # último día 11-12
+    r = _medida(client, usuario, meso["id"], semana=4, fecha="2026-12-12")
+    assert r.status_code == 409, r.text
+    assert "terminó el 11-12-2026" in _mensajes(r)
+
+
+def test_la_semana_se_compara_con_la_fecha_de_la_medicion(client, usuario, hoy_fijo):
+    """Hoy es la semana 3, pero una medición del 05-12 (semana 1) no puede contar para la 2."""
+    meso = _crear(client, usuario, fecha_inicio="2026-11-29").json()
+    r = _medida(client, usuario, meso["id"], semana=2, fecha="2026-12-05")
+    assert r.status_code == 422, r.text
+    assert _medida(client, usuario, meso["id"], semana=1, fecha="2026-12-05").status_code == 200
+
+
+@pytest.mark.parametrize("fecha", ["2026-12-14", "2026-11-28", "13-12-2026", "ayer", 20261213])
+def test_fecha_futura_anterior_al_inicio_o_invalida_es_422(client, usuario, hoy_fijo, fecha):
+    meso = _crear(client, usuario, fecha_inicio="2026-11-29").json()
+    r = _medida(client, usuario, meso["id"], semana=1, fecha=fecha)
+    assert r.status_code == 422, r.text
+    assert _actual(client, usuario)["historial_medidas"] == []
