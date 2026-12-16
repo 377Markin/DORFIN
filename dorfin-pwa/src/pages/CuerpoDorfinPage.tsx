@@ -506,8 +506,12 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso, tabInicial }: P
 
   // El peso del cálculo: el escrito en esta medición o, si no hay, el del perfil. Se guarda en la
   // medición, no en users.peso (mesociclo-ciclo-de-vida.md, D11).
-  const pesoEscrito = Number(form.peso_kg)
-  const peso = Number.isFinite(pesoEscrito) && pesoEscrito > 0 ? pesoEscrito : (user?.peso || undefined)
+  // Como valida el servidor (mediciones_grasa.peso) y «Nuevo mesociclo»: 0 < peso ≤ 400. Uno escrito
+  // fuera de rango no se cambia en silencio por el del perfil: se avisa y no se calcula ni se guarda.
+  const textoPeso    = String(form.peso_kg ?? '').trim()
+  const pesoEscrito  = textoPeso ? Number(textoPeso.replace(',', '.')) : undefined
+  const pesoInvalido = pesoEscrito !== undefined && !(Number.isFinite(pesoEscrito) && pesoEscrito > 0 && pesoEscrito <= 400)
+  const peso = pesoInvalido ? undefined : (pesoEscrito ?? (user?.peso || undefined))
 
   const edad = useMemo(() => {
     if (!user?.fecha_nacimiento) return 25
@@ -899,11 +903,17 @@ export default function CuerpoDorfinPage({ onClose, medidasMeso, tabInicial }: P
                   <input id="peso-de-hoy" aria-label="Peso de hoy (kg)" type="number" inputMode="decimal" placeholder={user?.peso ? String(user.peso) : '—'}
                     value={form.peso_kg ?? ''}
                     onChange={e => setForm({ ...form, peso_kg: e.target.value })}
-                    className="text-center text-sm py-1.5 px-2 rounded-xl outline-none bg-dorfin-surface border border-dorfin-border text-dorfin-text focus:border-dorfin-green"
+                    aria-invalid={pesoInvalido}
+                    className={`text-center text-sm py-1.5 px-2 rounded-xl outline-none bg-dorfin-surface border text-dorfin-text focus:border-dorfin-green ${pesoInvalido ? 'border-red-500' : 'border-dorfin-border'}`}
                     style={{ width: 64 }}
                   />
                   <span className="text-dorfin-faint text-xs w-5 text-left">kg</span>
                 </div>
+                {pesoInvalido && (
+                  <p role="alert" className="text-orange-400 text-xs text-center -mt-2">
+                    El peso de hoy debe ser mayor que 0 y como mucho 400 kg.
+                  </p>
+                )}
 
                 {resultado && (
                   <motion.div initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }}

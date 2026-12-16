@@ -16,7 +16,7 @@
 process.env.TZ = 'America/Bogota'
 
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios'
@@ -287,6 +287,40 @@ describe('4. D11: el peso escrito va en la medición, no en users.peso', () => {
     await waitFor(() => expect(servidorGrasa.map((m) => m.peso)).toEqual([82.5]))
     expect(useAuthStore.getState().user!.peso).toBe(80)
     expect(enviadas.filter((c) => /\/users|\/auth\/me/.test(c.url ?? '') && c.method !== 'get')).toHaveLength(0)
+  })
+})
+
+describe('4b. «Peso de hoy»: 0 < peso ≤ 400, como el servidor y «Nuevo mesociclo»', () => {
+  const OBLIG_CUERPO = { 'Cuello (mínimo)': 38, 'Cintura (mínima)': 84, 'Abdomen (nivel ombligo)': 86, 'Cadera (máxima)': 98 }
+
+  function rellenar(peso: string) {
+    pintar(() => <CuerpoDorfinPage onClose={() => undefined} />)
+    fireEvent.click(screen.getByRole('button', { name: /^medidas$/i }))
+    fireEvent.change(screen.getByLabelText('Peso de hoy (kg)'), { target: { value: peso } })
+    escribir(document.body, OBLIG_CUERPO)
+  }
+
+  it.each(['0', '-5', '400.5', '450'])('%s kg: aviso claro, sin vista previa, y no se guarda', async (peso) => {
+    ahora(HOY)
+    rellenar(peso)
+    expect(screen.getByText('El peso de hoy debe ser mayor que 0 y como mucho 400 kg.')).toBeInTheDocument()
+    expect(screen.queryByText('Vista previa')).not.toBeInTheDocument()
+    const guardar = screen.getByRole('button', { name: /guardar y registrar/i })
+    expect(guardar).toBeDisabled()
+    fireEvent.click(guardar)
+    // Deja terminar la sincronización de grasa (dentro de act: actualiza el estado de la página).
+    await act(() => new Promise((r) => setTimeout(r, 50)))
+    expect(leerHistorial()).toHaveLength(0)
+    expect(peticiones('post', /\/mediciones-grasa$/)).toHaveLength(0)
+  })
+
+  it('400 kg es válido: se calcula y se guarda con ese peso', async () => {
+    ahora(HOY)
+    rellenar('400')
+    expect(screen.queryByText(/debe ser mayor que 0/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /guardar y registrar/i }))
+    await waitFor(() => expect(leerHistorial()).toHaveLength(1))
+    expect(leerHistorial()[0].peso).toBe(400)
   })
 })
 
