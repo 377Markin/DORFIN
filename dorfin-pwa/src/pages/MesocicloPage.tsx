@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Check, Plus, TrendingUp, X, ChevronDown, ChevronUp, Lock, ChevronRight, Shield, Calendar, Dumbbell, AlertTriangle, AlertCircle, Trophy } from 'lucide-react'
+import { Check, Plus, TrendingUp, X, ChevronDown, ChevronUp, Lock, ChevronRight, Shield, Calendar, Dumbbell, Trophy } from 'lucide-react'
 import CuerpoDorfinPage from '@/pages/CuerpoDorfinPage'
 import { useMesocicloActivo, useCreateMesociclo, useGrasaSincronizada } from '@/lib/hooks'
 import { Skeleton, PageHeader } from '@/components/shared'
@@ -251,83 +251,6 @@ interface SheetMedidasProps {
   medidasPrevias:  Record<string, string>
 }
 
-function CampoMedida({
-  campo, unit, form, setForm, advertencias
-}: {
-  campo:       { key: string; label: string; hint?: string }
-  unit:        string
-  form:        Record<string, string>
-  setForm:     (f: Record<string, string>) => void
-  advertencias: ReturnType<typeof validarMedidas>
-}) {
-  const val     = form[campo.key] ?? ''
-  const adv     = advertencias.filter(a => a.campo === campo.key)
-  const esError = adv.some(a => a.nivel === 'error_digitacion')
-  const esAviso = !esError && adv.length > 0
-  const lleno   = val.length > 0
-
-  return (
-    <div className="space-y-1">
-      <div className={`flex items-center gap-3 px-3 py-2.5 rounded-xl border transition-all ${
-        esError ? 'border-red-500/60 bg-red-500/5'
-        : esAviso ? 'border-amber-500/50 bg-amber-500/5'
-        : lleno  ? 'border-dorfin-green/30 bg-dorfin-green/5'
-        : 'border-dorfin-border bg-dorfin-surface/30'
-      }`}>
-        {/* Checkmark o estado */}
-        <div className={`w-4 h-4 rounded-md border flex items-center justify-center flex-shrink-0 ${
-          lleno ? 'bg-dorfin-green border-dorfin-green' : 'border-dorfin-border'
-        }`}>
-          {lleno && <Check size={9} className="text-dorfin-bg" />}
-        </div>
-
-        {/* Label + hint */}
-        <div className="flex-1 min-w-0">
-          <p className="text-dorfin-text text-sm font-medium leading-tight">{campo.label}</p>
-          {campo.hint && !lleno && (
-            <p className="text-dorfin-faint text-[10px] leading-tight mt-0.5 truncate">{campo.hint}</p>
-          )}
-        </div>
-
-        {/* Input */}
-        <div className="flex items-center gap-1.5 flex-shrink-0">
-          <input
-            type="number"
-            inputMode="decimal"
-            placeholder="—"
-            value={val}
-            onChange={e => setForm({ ...form, [campo.key]: e.target.value })}
-            className={`w-16 text-center text-sm py-1.5 px-2 rounded-lg outline-none transition-colors bg-dorfin-bg border ${
-              esError ? 'border-red-500 text-red-400'
-              : lleno  ? 'border-dorfin-green/40 text-dorfin-text'
-              : 'border-dorfin-border text-dorfin-text'
-            }`}
-            style={{ width: 60 }}
-          />
-          <span className="text-dorfin-faint text-[11px] w-5">{unit}</span>
-        </div>
-      </div>
-
-      {/* Advertencias bajo el campo */}
-      {adv.map((a, i) => (
-        <div key={i} className={`flex items-start gap-1.5 px-3 py-1.5 rounded-lg ${
-          a.nivel === 'error_digitacion'
-            ? 'bg-red-500/10 border border-red-500/30'
-            : 'bg-amber-500/10 border border-amber-500/20'
-        }`}>
-          {a.nivel === 'error_digitacion'
-            ? <AlertCircle size={11} className="text-red-400 mt-0.5 flex-shrink-0" />
-            : <AlertTriangle size={11} className="text-amber-400 mt-0.5 flex-shrink-0" />
-          }
-          <p className={`text-[10px] leading-relaxed ${
-            a.nivel === 'error_digitacion' ? 'text-red-300' : 'text-amber-300'
-          }`}>{a.mensaje}</p>
-        </div>
-      ))}
-    </div>
-  )
-}
-
 function BarraPrecision({ confianza, metodosActivos }: { confianza: number; metodosActivos: string[] }) {
   const nivel  = confianzaANivel(confianza)
   const label  = LABEL_PRECISION[nivel]
@@ -433,7 +356,7 @@ function SheetMedidas({ semana, nota, form, setForm, onClose, onGuardar, isPendi
   const nadaQueGuardar = semana === null && !!aviso
   const colorCat = resultado ? getColorCategoria(resultado.categoria) : '#39FF14'
 
-  // Construir advertencias por campo para pasar a cada CampoMedida
+  // Construir advertencias por campo para pasar a cada CampoMedidaUnificado
   const advAll = advertencias
 
   return (
@@ -490,10 +413,10 @@ function SheetMedidas({ semana, nota, form, setForm, onClose, onGuardar, isPendi
                 <input type="number" inputMode="decimal" placeholder="—"
                   value={form.peso_kg ?? ''}
                   onChange={e => setForm({ ...form, peso_kg: e.target.value })}
-                  className={`w-16 text-center text-sm py-1.5 px-2 rounded-lg outline-none bg-dorfin-bg border transition-colors ${
+                  className={`w-16 text-center text-base py-1.5 px-2 rounded-lg outline-none bg-dorfin-bg border transition-colors ${
                     form.peso_kg ? 'border-dorfin-green/40 text-dorfin-text' : 'border-dorfin-border text-dorfin-text'
                   }`}
-                  style={{ width: 60 }}
+                  style={{ width: 64 }}
                 />
                 <span className="text-dorfin-faint text-[11px] w-5">kg</span>
               </div>

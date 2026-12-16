@@ -88,7 +88,8 @@ export default function CampoMedidaUnificado({
           )}
         </div>
 
-        {/* Input numérico */}
+        {/* Input numérico: 16 px (text-base); con menos, iOS amplía la página al enfocarlo
+            (docs/arquitectura/zoom-campos-ios.md). */}
         <div className="flex items-center gap-1.5 flex-shrink-0">
           <input
             type="number"
@@ -96,7 +97,7 @@ export default function CampoMedidaUnificado({
             placeholder="—"
             value={val}
             onChange={e => setForm({ ...form, [campo.key]: e.target.value })}
-            className={`text-center text-sm py-1.5 px-2 rounded-xl outline-none transition-colors bg-dorfin-surface border ${
+            className={`text-center text-base py-1.5 px-2 rounded-xl outline-none transition-colors bg-dorfin-surface border ${
               esError
                 ? 'border-red-500 text-red-400'
                 : lleno
