@@ -828,53 +828,63 @@ export default function MesocicloPage() {
             const puede      = !bloqueadas && puedeRegistrarSemana(semana)
             const faltante   = !bloqueadas && sinRegistrar(semana, tieneSnap)
             const diasFaltan = enCurso && !bloqueadas && !tieneSnap && !puede ? diasParaDesbloquear(semana) : 0
+            // Solo presentación (docs/arquitectura/mesociclo-semana-registrada.md): una línea de estado
+            // debajo del círculo, a 11 px y sin nowrap para partirse en dos líneas si no cabe.
+            const etiqueta = enCola
+              ? { texto: 'Pendiente de subir', color: 'text-yellow-300' }
+              : tieneSnap
+              ? { texto: 'Registrada', color: 'text-dorfin-green' }
+              : faltante
+              ? { texto: 'Sin registrar', color: 'text-amber-400' }
+              : diasFaltan > 0
+              ? { texto: `En ${diasFaltan}d`, color: 'text-dorfin-faint' }
+              : null
             return (
-              <div key={semana} className="flex flex-col items-center flex-1">
-                <motion.button
-                  initial={{ scale: 0.8, opacity: 0 }}
-                  animate={{ scale: esCurrent && puede ? 1.12 : 1, opacity: 1 }}
-                  transition={{ delay: i * 0.06 }}
+              <div key={semana} className="flex flex-col items-center flex-1 min-w-0">
+                <button
                   onClick={() => !bloqueadas && abrirSemana(semana)}
                   disabled={bloqueadas || (!tieneSnap && !puede)}
-                  className={`relative flex flex-col items-center justify-center rounded-full border-[3px] transition-all active:scale-95
-                    ${esCurrent && puede
-                      ? 'w-[72px] h-[72px] border-dorfin-green bg-dorfin-green shadow-glow'
-                      : tieneSnap
-                      ? 'w-[60px] h-[60px] border-dorfin-green bg-dorfin-green/15'
-                      : faltante
-                      ? `w-[60px] h-[60px] border-dashed border-amber-400/70 bg-dorfin-surface ${puede ? '' : 'cursor-not-allowed'}`
-                      : puede
-                      ? 'w-[60px] h-[60px] border-dorfin-border bg-dorfin-surface'
-                      : 'w-[60px] h-[60px] border-dorfin-border/30 bg-dorfin-surface/30 opacity-50'
-                    }`}
+                  className="flex flex-col items-center w-full"
                 >
-                  {tieneSnap && (
-                    <div className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-dorfin-green flex items-center justify-center shadow-glow">
-                      <Check size={10} className="text-dorfin-bg" />
-                    </div>
-                  )}
-                  {!tieneSnap && !puede && !faltante && semana > 1 && !bloqueadas && (
-                    <Lock size={12} className="text-dorfin-apagado mb-0.5" />
-                  )}
-                  <span className={`text-[8px] font-semibold tracking-widest uppercase leading-none
-                    ${esCurrent && puede ? 'text-dorfin-bg' : tieneSnap ? 'text-dorfin-green' : 'text-dorfin-muted'}`}>
-                    SEMANA
+                  <motion.div
+                    initial={{ scale: 0.8, opacity: 0 }}
+                    animate={{ scale: esCurrent && puede ? 1.12 : 1, opacity: 1 }}
+                    transition={{ delay: i * 0.06 }}
+                    className={`relative flex flex-col items-center justify-center rounded-full border-[3px] transition-all active:scale-95
+                      ${esCurrent && puede
+                        ? 'w-[72px] h-[72px] border-dorfin-green bg-dorfin-green shadow-glow'
+                        : tieneSnap
+                        ? 'w-[60px] h-[60px] border-dorfin-green bg-dorfin-green/15'
+                        : faltante
+                        ? `w-[60px] h-[60px] border-dashed border-amber-400/70 bg-dorfin-surface ${puede ? '' : 'cursor-not-allowed'}`
+                        : puede
+                        ? 'w-[60px] h-[60px] border-dorfin-border bg-dorfin-surface'
+                        : 'w-[60px] h-[60px] border-dorfin-border/30 bg-dorfin-surface/30 opacity-50'
+                      }`}
+                  >
+                    {tieneSnap && (
+                      <div className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-dorfin-green border-2 border-dorfin-card flex items-center justify-center shadow-glow">
+                        <Check size={10} className="text-dorfin-bg" />
+                      </div>
+                    )}
+                    {!tieneSnap && !puede && !faltante && semana > 1 && !bloqueadas && (
+                      <Lock size={12} className="text-dorfin-apagado mb-0.5" />
+                    )}
+                    <span className={`text-[8px] font-semibold tracking-widest uppercase leading-none
+                      ${esCurrent && puede ? 'text-dorfin-bg' : tieneSnap ? 'text-dorfin-green' : 'text-dorfin-muted'}`}>
+                      SEMANA
+                    </span>
+                    {/* En la actual (relleno verde) el número va siempre oscuro, también registrada (D-S4). */}
+                    <span className={`font-display leading-none
+                      ${esCurrent && puede ? 'text-[32px] text-dorfin-bg' : `text-[28px] ${tieneSnap ? 'text-dorfin-green' : 'text-dorfin-faint'}`}`}>
+                      {semana}
+                    </span>
+                  </motion.div>
+                  {/* Siempre reserva dos líneas: la fila no salta al aparecer «Pendiente de subir». */}
+                  <span className={`mt-2 min-h-[28px] max-w-full text-[11px] font-medium leading-tight text-center ${etiqueta?.color ?? ''}`}>
+                    {etiqueta?.texto}
                   </span>
-                  <span className={`font-display leading-none
-                    ${esCurrent && puede ? 'text-[32px] text-dorfin-bg' : 'text-[28px]'}
-                    ${tieneSnap ? 'text-dorfin-green' : esCurrent && puede ? 'text-dorfin-bg' : 'text-dorfin-faint'}`}>
-                    {semana}
-                  </span>
-                  {faltante && (
-                    <span className="text-[8px] text-amber-400 leading-none mt-0.5 whitespace-nowrap">Sin registrar</span>
-                  )}
-                  {enCola && (
-                    <span className="text-[8px] text-yellow-300 leading-none mt-0.5 whitespace-nowrap">Pendiente de subir</span>
-                  )}
-                  {diasFaltan > 0 && (
-                    <span className="text-[8px] text-dorfin-faint leading-none mt-0.5">En {diasFaltan}d</span>
-                  )}
-                </motion.button>
+                </button>
               </div>
             )
           })}
