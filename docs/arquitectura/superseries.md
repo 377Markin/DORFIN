@@ -7,7 +7,14 @@ hora de fin.
 
 **Estado:** diagnóstico sobre `main` (c0601fe), solo leyendo el código. **Aprobado el
 15-12-2026:** D1 a D13 (sección 9); D1 y D12 cambiadas en la revisión y D13 aprobada con dos
-condiciones (4.2). No hay código. El PR 1 no empieza hasta que terminen B1 y B2 de #49.
+condiciones (4.2). B1 y B2 de #49 ya están en `main`.
+
+**Implementación (17-12-2026), PR 1** (rama `feat/superseries-foto-v2`): foto v2 en
+`src/lib/ejercicioEnCurso.ts` con migración desde v1; la función de escritura se llama
+`cambiarEjercicio(f, indice, cambios)` y los campos de un ejercicio suelto salen de
+`superserieDeUno()` (así `workoutStore.empezar` no nombra `companeros`). Pruebas en
+`src/tests/superseries.test.tsx` (las 9 de la sección 7, más 1b y 5b). Sin cambio de conducta:
+`ejercicio-en-curso.test.tsx` y el resto pasan sin tocarlas. El PR 2 está por hacer.
 
 Relación con otros documentos:
 
@@ -368,6 +375,8 @@ que el PR 1 no cambia la conducta.
 | 6 | v2 corrupta: `companeros` presente pero no lista (`{}`, `"x"`, `null`), o con un elemento sin `ejercicio.id` numérico → se **descarta** (se borra) y no se rellena. | No existe `companeros` ni su validación. |
 | 7 | v2 corrupta: `turno` fuera de rango (`-1`, `companeros.length + 1`, `1.5`, `"0"`) → se descarta. | No existe `turno`. |
 | 8 | v2 corrupta: `ronda` < 1 o no entera; `hicieron`/`saltaron` no listas o con índices fuera de rango → se descarta. En cambio, la misma foto con esos campos **ausentes** se rellena (contraste con la prueba 2). | No existen esos campos. |
+| 1b | La migración y el relleno no tocan `actualizado_en` ni `iniciado_en` (v1 y v2, a 1 min de caducar y ya caducada): `caducado()` da lo mismo antes y después. | Añadida en el PR 1 a petición de la revisión. Falla con el código anterior porque la v2 se borra; con una migración que renueve `actualizado_en` falla por la fecha. |
+| 5b | `leerEnCurso` reescribe una sola vez: la primera lectura de una v1 escribe 1 vez; la segunda y la tercera, 0; una v2 completa, 0. | Añadida en el PR 1. Falla con el código anterior (no migra: 0 escrituras) y con una lectura que reescriba siempre. |
 | 9 | Acceso solo por funciones: ningún archivo de `src/` fuera de `lib/ejercicioEnCurso.ts` (y de `src/tests/`) contiene `companeros` (lectura de código, como `textos-legibles.test.tsx`). `ejerciciosDe` y `ejercicioDelTurno` existen y, con `companeros: []`, devuelven `[f]` y el ejercicio del primer nivel. | La parte estática **no falla hoy** (`companeros` no aparece en ningún sitio): protege la condición 1 desde el PR 1. La parte de las funciones falla porque no existen. |
 
 **PR 2** (pantalla de superserie):
