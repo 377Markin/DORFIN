@@ -14,7 +14,33 @@ condiciones (4.2). B1 y B2 de #49 ya están en `main`.
 `cambiarEjercicio(f, indice, cambios)` y los campos de un ejercicio suelto salen de
 `superserieDeUno()` (así `workoutStore.empezar` no nombra `companeros`). Pruebas en
 `src/tests/superseries.test.tsx` (las 9 de la sección 7, más 1b y 5b). Sin cambio de conducta:
-`ejercicio-en-curso.test.tsx` y el resto pasan sin tocarlas. El PR 2 está por hacer.
+`ejercicio-en-curso.test.tsx` y el resto pasan sin tocarlas. Fusionado en `main` (#60).
+
+**Implementación (17-12-2026), PR 2** (rama `feat/superseries-pantalla`): pantalla de superserie
+y «Saltar turno». Las reglas de 6.1 están en `src/lib/superserie.ts`; el store actúa sobre el
+ejercicio del turno y la pantalla de siempre muestra el del turno. Lo que la sección 6 dejaba
+para la fase 2 queda así:
+
+- **Ruta:** `/ejercicio/:id` (el id de A) con `state.superserie` (los datos de B). Un ejercicio
+  suelto es una superserie de 1 en la misma pantalla. Sin `superserie` en la ruta se abre lo que
+  esté en curso de ese ejercicio (suelto o en par); con `superserie`, solo si es el mismo par.
+- **Formar el par:** botón «Superserie con…» en cada ejercicio no hecho del detalle de la rutina;
+  se elige el segundo entre los demás no hechos. Funciona sin red (D2).
+- **Descanso al cerrar la ronda:** el mayor `descanso_s` de quienes completaron serie en ella. Con
+  los dos es el mayor de los dos (D5); si solo queda uno, el suyo (D10). Si alguien salta y el otro
+  completa, el del que completó.
+- **«Saltar turno» con un descanso en marcha:** no lo corta; solo cambia el turno.
+- **Serie que ni la cola ni el servidor guardan** (`deshacerSerie`): vuelve a tocarle a ese
+  ejercicio. Si con ella se había cerrado la ronda, el número de ronda ya avanzó (solo cambia la
+  etiqueta «Ronda N»; las series siguen numeradas por ejercicio).
+- **Avisos solapados (riesgos, 8):** en superserie, el aviso de serie registrada lleva un id fijo:
+  cada uno sustituye al anterior.
+- **«La última vez» de B (riesgos, 8):** se espera a tener la de los dos antes de empezar; sin red
+  y sin copia, B empieza con «peso sin dato» como un ejercicio suelto.
+- **Textos del par:** «Superserie · Ronda N», «le toca», «en espera», «hecho», «Saltar turno»;
+  la tarjeta, «Retomando…» y el aviso de D5 dicen «superserie … sin terminar», nunca «a medias».
+
+Pruebas 10 a 25 en `src/tests/superseries.test.tsx`, más 10b (formar el par desde la rutina).
 
 Relación con otros documentos:
 

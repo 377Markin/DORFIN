@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { ChevronLeft, Dumbbell, Plus, X, Check, Trash2, Clock } from 'lucide-react'
+import { ChevronLeft, Dumbbell, Plus, X, Check, Trash2, Clock, Repeat } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useIsRestoring } from '@tanstack/react-query'
@@ -17,7 +17,10 @@ import { invalidarPrecarga } from '@/lib/precarga'
 import { confirmarBorrarEjercicio } from '@/lib/borrado'
 import { claveMarcas, etiquetaDia, leerMarcas } from '@/lib/ciclo'
 import { useWorkoutStore } from '@/lib/stores/workoutStore'
-import { caducado, esElMismo, seriesHechas } from '@/lib/ejercicioEnCurso'
+import {
+  caducado, esElMismo, esLaMismaSuperserie, estadoDeRuta, idsDe, type EjercicioEnCurso, type EstadoDeEjercicio,
+} from '@/lib/ejercicioEnCurso'
+import { esSuperserie, nombresDe, seriesHechasDeTodos } from '@/lib/superserie'
 import { TarjetaEjercicioAMedias } from '@/components/shared/EjercicioAMedias'
 
 export default function RutinaDetailPage() {
@@ -38,6 +41,8 @@ export default function RutinaDetailPage() {
   const [rirObjetivo, setRirObjetivo] = useState<number[]>([])
   const [sugerencias, setSugerencias] = useState<string[]>([])
   const [showSugerencias, setShowSugerencias] = useState(false)
+  // «Superserie con…» (docs/arquitectura/superseries.md, 6.1): el primer ejercicio elegido.
+  const [formando, setFormando] = useState<RutinaEjercicio | null>(null)
 
   // Marcas por ejercicio, por vuelta (docs/arquitectura/ciclo-entrenamiento.md, 7.2): un día a medias
   // sigue a medias al día siguiente; la vuelta nueva empieza limpia. Manda la vuelta: si la rutina
@@ -52,16 +57,17 @@ export default function RutinaDetailPage() {
   }, [storageKey])
 
   useEffect(() => {
-    const ejId = location.state?.ejercicioCompletado
-    if (ejId) {
+    // Un id, o los dos de una superserie (D11).
+    const ids = ([] as number[]).concat(location.state?.ejercicioCompletado ?? [])
+    if (ids.length > 0) {
       setCompletados(prev => {
-        const next = prev.includes(ejId) ? prev : [...prev, ejId]
+        const next = [...prev, ...ids.filter((i) => !prev.includes(i))]
         localStorage.setItem(storageKey, JSON.stringify(next))
         return next
       })
       // Escrita la marca, el ejercicio en curso ya no hace falta (ejercicio-en-curso.md 4.4).
       const f = user ? useWorkoutStore.getState().cargar(user.id) : null
-      if (f && f.ejercicio.id === ejId) useWorkoutStore.getState().descartar(f.usuario_id)
+      if (f && ids.includes(f.ejercicio.id)) useWorkoutStore.getState().descartar(f.usuario_id)
     }
   }, [location.state])
 
@@ -112,9 +118,11 @@ export default function RutinaDetailPage() {
       } else {
         const validIds = ejercicios.map(e => e.id)
         // Ejercicio en curso de esta rutina que ya no está en ella: se descarta (sus series siguen
-        // en el historial por nombre; ejercicio-en-curso.md 4.3).
+        // en el historial por nombre; ejercicio-en-curso.md 4.3). En una superserie sale solo
+        // ese y el otro sigue solo (D10).
         const f = user ? useWorkoutStore.getState().cargar(user.id) : null
-        if (f && f.rutina_id === String(id) && !validIds.includes(f.ejercicio.id)) useWorkoutStore.getState().descartar(f.usuario_id)
+        const borrados = f && f.rutina_id === String(id) ? idsDe(f).filter((i) => !validIds.includes(i)) : []
+        if (borrados.length > 0) useWorkoutStore.getState().quitarEjercicios(borrados)
         setCompletados(prev => {
           const clean = prev.filter(i => validIds.includes(i))
           localStorage.setItem(storageKey, JSON.stringify(clean))
@@ -195,32 +203,57 @@ export default function RutinaDetailPage() {
     })
   }
 
+  /**
+   * D5: otro ejercicio (o superserie) sin terminar con alguna serie efectiva hecha → se pregunta
+   * antes de empezar `nuevo`. true si se puede seguir (y entonces el anterior ya está descartado).
+   */
+  async function dejarElAnterior(f: EjercicioEnCurso | null, nuevo: string): Promise<boolean> {
+    if (!f || caducado(f)) return true
+    const hechas = seriesHechasDeTodos(f)
+    if (hechas === 0) return true
+    const si = await confirmar(esSuperserie(f)
+      ? {
+        titulo: 'SUPERSERIE SIN TERMINAR',
+        texto: `Tienes la superserie ${nombresDe(f)} sin terminar (${hechas} ${hechas === 1 ? 'serie hecha' : 'series hechas'}). ¿Empezar ${nuevo}? Las series hechas se conservan.`,
+        accion: `Empezar ${nuevo}`,
+        tono: 'normal',
+        conservaHistorial: true,
+      }
+      : {
+        titulo: 'EJERCICIO A MEDIAS',
+        texto: `Tienes ${f.ejercicio.nombre} a medias (${hechas} de ${f.total_series}). ¿Empezar ${nuevo}? Las series hechas se conservan.`,
+        accion: `Empezar ${nuevo}`,
+        tono: 'normal',
+        conservaHistorial: true,
+      })
+    if (si) useWorkoutStore.getState().descartar(f.usuario_id)
+    return si
+  }
+
+  const estadoDe = (ej: RutinaEjercicio): EstadoDeEjercicio => ({
+    exercise: { id: ej.id, nombre: ej.nombre, musculo: ej.musculo ?? '', descripcion: ej.descripcion ?? '' },
+    series: ej.series ?? 4,
+    descanso: ej.descanso ?? 90,
+    rir_objetivo: ej.rir_objetivo ?? [],
+  })
+
   async function handleEjercicioClick(ej: RutinaEjercicio) {
-    // D5: otro ejercicio a medias con alguna serie efectiva hecha → se pregunta antes de empezar este.
     const f = user ? useWorkoutStore.getState().cargar(user.id) : null
-    if (f && !caducado(f) && !esElMismo(f, ej.id, id)) {
-      const hechas = seriesHechas(f)
-      if (hechas > 0) {
-        const si = await confirmar({
-          titulo: 'EJERCICIO A MEDIAS',
-          texto: `Tienes ${f.ejercicio.nombre} a medias (${hechas} de ${f.total_series}). ¿Empezar ${ej.nombre}? Las series hechas se conservan.`,
-          accion: `Empezar ${ej.nombre}`,
-          tono: 'normal',
-          conservaHistorial: true,
-        })
-        if (!si) return
-        useWorkoutStore.getState().descartar(f.usuario_id)
-      }
+    // Uno de los dos de la superserie en curso de esta rutina: se retoma la superserie.
+    if (f && !caducado(f) && esSuperserie(f) && esElMismo(f, f.ejercicio.id, id) && idsDe(f).includes(ej.id)) {
+      navigate(`/ejercicio/${f.ejercicio.id}`, { state: estadoDeRuta(f) })
+      return
     }
-    navigate(`/ejercicio/${ej.id}`, {
-      state: {
-        exercise: { id: ej.id, nombre: ej.nombre, musculo: ej.musculo ?? '', descripcion: ej.descripcion ?? '' },
-        series: ej.series ?? 4,
-        rutinaId: id,
-        descanso: ej.descanso ?? 90,
-        rir_objetivo: ej.rir_objetivo ?? [],
-      }
-    })
+    if (f && !esElMismo(f, ej.id, id) && !(await dejarElAnterior(f, ej.nombre))) return
+    navigate(`/ejercicio/${ej.id}`, { state: { ...estadoDe(ej), rutinaId: id } })
+  }
+
+  /** «Superserie con…»: A y B de esta rutina, en ese orden (D1, D2). */
+  async function empezarSuperserie(a: RutinaEjercicio, b: RutinaEjercicio) {
+    setFormando(null)
+    const f = user ? useWorkoutStore.getState().cargar(user.id) : null
+    if (f && !esLaMismaSuperserie(f, [a.id, b.id], id) && !(await dejarElAnterior(f, `la superserie ${a.nombre} + ${b.nombre}`))) return
+    navigate(`/ejercicio/${a.id}`, { state: { ...estadoDe(a), rutinaId: id, superserie: [estadoDe(b)] } })
   }
 
   function marcarCompletado(ejId: number) {
@@ -367,7 +400,10 @@ export default function RutinaDetailPage() {
           <>
             {ejercicios?.map((ej, i) => {
               const hecho = rutinaHecha || completados.includes(ej.id)
+              // Con quién puede ir en superserie: los demás que no están hechos.
+              const conQuienPuedeIr = ejercicios.filter((o) => o.id !== ej.id && !(rutinaHecha || completados.includes(o.id)))
               return (
+                <div key={ej.id} className="space-y-3">
                 // Sin desplazamiento horizontal ni transition-all: framer-motion anima la entrada
                 // (opacidad y 6 px en vertical) y el CSS solo los colores al marcar «hecho».
                 // Con x y transition-all las tarjetas se veían en escalera y de anchos distintos
@@ -406,10 +442,32 @@ export default function RutinaDetailPage() {
                     </p>
                   </button>
 
+                  {!hecho && conQuienPuedeIr.length > 0 && (
+                    <button onClick={() => setFormando(formando?.id === ej.id ? null : ej)} aria-label={`Superserie con… (${ej.nombre})`}
+                      title="Superserie con…" className="p-2 rounded-lg hover:bg-dorfin-surface transition-colors">
+                      <Repeat size={15} className="text-dorfin-faint" />
+                    </button>
+                  )}
+
                   <button onClick={conRed(() => void quitarEjercicio(ej))} aria-label="Borrar ejercicio" className={`p-2 rounded-lg hover:bg-dorfin-surface transition-colors ${sinConexion ? 'opacity-40' : ''}`}>
                     <Trash2 size={15} className="text-dorfin-faint" />
                   </button>
                 </motion.div>
+
+                {/* Elegir el segundo de la superserie (sin red también: vive en el teléfono, D2) */}
+                {formando?.id === ej.id && (
+                  <div data-testid="elegir-superserie" className="card p-4 space-y-2 border-2 border-dorfin-purple/90">
+                    <p className="text-dorfin-text text-sm font-semibold">Superserie: {ej.nombre} con…</p>
+                    {conQuienPuedeIr.map((o) => (
+                      <button key={o.id} onClick={() => void empezarSuperserie(ej, o)}
+                        className="w-full text-left px-3 min-h-11 rounded-xl border border-dorfin-border text-dorfin-text text-sm hover:border-dorfin-purple transition-colors">
+                        {o.nombre}
+                      </button>
+                    ))}
+                    <button onClick={() => setFormando(null)} className="text-dorfin-muted text-sm underline min-h-11">Cancelar</button>
+                  </div>
+                )}
+                </div>
               )
             })}
 
