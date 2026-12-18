@@ -11,7 +11,7 @@ import { create } from 'zustand'
 import type { ActiveSet, Exercise, RIRLevel } from '@/types'
 import type { CuerpoSerie, SeriePendiente } from '@/lib/sync/cola'
 import {
-  VERSION_EN_CURSO, borrarEnCurso, guardarEnCurso, leerEnCurso,
+  VERSION_EN_CURSO, borrarEnCurso, guardarEnCurso, leerEnCurso, superserieDeUno,
   type EjercicioEnCurso,
 } from '@/lib/ejercicioEnCurso'
 
@@ -148,6 +148,7 @@ export const useWorkoutStore = create<WorkoutState>()((set, get) => {
           series: buildSets(e.totalSeries, u.tipo === 'dato' ? u.peso : 0, u.tipo === 'dato' ? u.reps : 10, e.rirObjetivo),
           registrando: [],
           descanso: null,
+          ...superserieDeUno(), // un ejercicio suelto = superserie de 1 (superseries.md, 4.2)
         },
       })
     },
