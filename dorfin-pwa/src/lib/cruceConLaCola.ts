@@ -7,8 +7,11 @@
  *   (una fila por usuario e id_cliente): nunca hay dos.
  * - Red de seguridad: una serie de la cola de este ejercicio, posterior al inicio, que la copia no
  *   tiene, se adopta como completada.
+ *
+ * En una superserie, lo mismo con cada ejercicio (su `registrando`, su id y su inicio).
  */
 import { useWorkoutStore } from '@/lib/stores/workoutStore'
+import { ejerciciosDe } from '@/lib/ejercicioEnCurso'
 import { listarCola, refrescarCola, registrarSerie, sincronizarAhora } from '@/lib/sync'
 
 export async function cruzarConLaCola(usuarioId: number): Promise<void> {
@@ -24,7 +27,9 @@ export async function cruzarConLaCola(usuarioId: number): Promise<void> {
     return
   }
   const enCola = new Set(cola.map((c) => c.id_cliente))
-  for (const r of f.registrando) {
+  // Superserie (superseries.md, sección 5): el cruce se hace por cada ejercicio del par.
+  const ejercicios = ejerciciosDe(f)
+  for (const r of ejercicios.flatMap((e) => e.registrando)) {
     if (!enCola.has(r.cuerpo.id_cliente)) {
       try {
         await registrarSerie(r.nombre, r.cuerpo, r.cuerpo)
@@ -34,11 +39,11 @@ export async function cruzarConLaCola(usuarioId: number): Promise<void> {
     }
     useWorkoutStore.getState().confirmarRegistro(r.cuerpo.id_cliente)
   }
-  const enCopia = new Set(f.series.map((s) => s.idCliente).filter(Boolean))
+  const enCopia = new Set(ejercicios.flatMap((e) => e.series.map((s) => s.idCliente)).filter(Boolean))
   for (const p of cola) {
-    if (p.usuario_id === usuarioId && p.cuerpo.ejercicio_id === f.ejercicio.id && p.creada_en >= f.iniciado_en && !enCopia.has(p.id_cliente)) {
-      useWorkoutStore.getState().adoptarSerie(p)
-    }
+    if (p.usuario_id !== usuarioId || enCopia.has(p.id_cliente)) continue
+    const ej = ejercicios.find((e) => e.ejercicio.id === p.cuerpo.ejercicio_id)
+    if (ej && p.creada_en >= ej.iniciado_en) useWorkoutStore.getState().adoptarSerie(p)
   }
   await refrescarCola()
   void sincronizarAhora()

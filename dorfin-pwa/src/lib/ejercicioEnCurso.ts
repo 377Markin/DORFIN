@@ -154,6 +154,30 @@ export function cambiarEjercicio(f: EjercicioEnCurso, indice: number, cambios: P
   return { ...f, companeros: f.companeros.map((c, i) => (i === indice - 1 ? { ...c, ...cambios } : c)) }
 }
 
+/** Los campos de una superserie recién formada con estos compañeros (PR 2, sección 6). */
+export const formarSuperserie = (otros: EjercicioDeLaFoto[]): SuperserieDeLaFoto =>
+  ({ ...superserieDeUno(), companeros: otros })
+
+/**
+ * Quita el ejercicio `indice` de la superserie (D10: se borró de la rutina). El otro sigue solo
+ * con sus series; si se quita el del primer nivel, el primer compañero pasa a ocupar su sitio.
+ * La ronda en curso se reinicia (turno 0, sin `hicieron` ni `saltaron`). null si no queda ninguno.
+ */
+export function quitarDeLaSuperserie(f: EjercicioEnCurso, indice: number): EjercicioEnCurso | null {
+  if (!esIndice(indice, f.companeros.length)) return f
+  const resto = ejerciciosDe(f).filter((_, i) => i !== indice)
+  if (resto.length === 0) return null
+  const [primero, ...otros] = resto
+  return { ...f, ...primero, companeros: otros, turno: 0, hicieron: [], saltaron: [] }
+}
+
+/** Ids de los ejercicios de la superserie, en orden. */
+export const idsDe = (f: EjercicioEnCurso) => ejerciciosDe(f).map((e) => e.ejercicio.id)
+
+/** ¿Es la copia de esta superserie (mismos ejercicios, en orden) de esta rutina? */
+export const esLaMismaSuperserie = (f: EjercicioEnCurso, ids: number[], rutinaId: unknown) =>
+  esElMismo(f, ids[0], rutinaId) && idsDe(f).length === ids.length && idsDe(f).every((id, i) => id === ids[i])
+
 /** Escribe la copia. Si localStorage falla (lleno, modo privado), se sigue sin ella. */
 export function guardarEnCurso(f: EjercicioEnCurso): void {
   try {
@@ -184,14 +208,25 @@ export const serieActual = (f: Pick<EjercicioEnCurso, 'series' | 'total_series'>
 export const esElMismo = (f: EjercicioEnCurso, ejercicioId: number, rutinaId: unknown) =>
   f.ejercicio.id === ejercicioId && (rutinaId === undefined || rutinaId === null || String(rutinaId) === f.rutina_id)
 
+/** Lo que lleva el location.state de un ejercicio (y de cada compañero de la superserie). */
+export interface EstadoDeEjercicio {
+  exercise: Exercise
+  series: number
+  descanso: number
+  rir_objetivo: number[]
+}
+
 /** El location.state con el que RutinaDetailPage abre el ejercicio, a partir de la copia. */
-export const estadoDeRuta = (f: EjercicioEnCurso) => ({
-  exercise: f.ejercicio,
-  series: f.total_series,
-  rutinaId: f.rutina_id,
-  descanso: f.descanso_s,
-  rir_objetivo: f.rir_objetivo,
-})
+export const estadoDeRuta = (f: EjercicioEnCurso) => {
+  const estado = (e: EjercicioDeLaFoto): EstadoDeEjercicio =>
+    ({ exercise: e.ejercicio, series: e.total_series, descanso: e.descanso_s, rir_objetivo: e.rir_objetivo })
+  const [, ...otros] = ejerciciosDe(f)
+  return {
+    ...estado(f),
+    rutinaId: f.rutina_id,
+    ...(otros.length > 0 ? { superserie: otros.map(estado) } : {}),
+  }
+}
 
 /** Segundos que quedan de un descanso, calculados desde la hora de fin (sección 5.1). */
 export function segundosRestantes(d: Descanso | null, ahora = Date.now()): number {
