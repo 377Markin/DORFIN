@@ -1,7 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { useParams, useLocation, useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { ChevronLeft, Check, ChevronUp, ChevronDown, Zap, SkipForward } from 'lucide-react'
+import { ChevronLeft, Check, ChevronUp, ChevronDown, Zap, SkipForward, Repeat } from 'lucide-react'
 import { useUltimoLog, useExercise } from '@/lib/hooks'
 import { useQuery, useIsRestoring } from '@tanstack/react-query'
 import { trainingLogsApi } from '@/lib/api'
@@ -12,7 +12,11 @@ import { TemporizadorDescanso, useSegundosRestantes } from '@/components/shared/
 import { registrarSerie, estadoDeSerie, useColaStore, refrescarCola, cuerpoSerie } from '@/lib/sync'
 import { estadoConsulta, resolverUltimaVez, type UltimaVez } from '@/lib/ultimaVez'
 import { useAuthStore } from '@/lib/stores/authStore'
-import { caducado, esElMismo, serieActual } from '@/lib/ejercicioEnCurso'
+import {
+  caducado, ejerciciosDe, ejercicioDelTurno, esElMismo, esLaMismaSuperserie, idsDe, serieActual, seriesHechas,
+  type EjercicioEnCurso, type EstadoDeEjercicio,
+} from '@/lib/ejercicioEnCurso'
+import { esSuperserie, nombresDe, puedeSaltarTurno, tieneSeries, todoHecho } from '@/lib/superserie'
 import { cruzarConLaCola } from '@/lib/cruceConLaCola'
 import toast from 'react-hot-toast'
 import type { Exercise, RIRLevel } from '@/types'
@@ -160,40 +164,13 @@ function roundTo2_5(val: number): number {
 
 type Phase = 'warmup' | 'workout'
 
-export default function EjercicioPage() {
-  const { id } = useParams<{ id: string }>()
-  const location = useLocation()
-  const navigate = useNavigate()
-  const usuarioId = useAuthStore((s) => (s.isAuthenticated ? s.user?.id : undefined))
-
-  const stateExercise = location.state?.exercise as Exercise | undefined
-  const { data: fetchedExercise } = useExercise(stateExercise ? null : Number(id))
-  const exercise = stateExercise ?? fetchedExercise
-  const rutinaIdRuta = location.state?.rutinaId
-
+/**
+ * Lo que se sabe ahora de «la última vez» de un ejercicio (docs/arquitectura/lectura-offline.md,
+ * sección 6). `desde`: las series de la cola de este ejercicio a partir de ese momento son del
+ * ejercicio en curso y nunca cuentan. Sin ejercicio (p. ej. sin compañero), no pide nada.
+ */
+function useUltimaVezViva(exercise: Exercise | undefined, desde: number): UltimaVez {
   const qUltimo = useUltimoLog(exercise?.id ?? null)
-  const [guardando, setGuardando] = useState(false)
-
-  // El ejercicio en curso (docs/arquitectura/ejercicio-en-curso.md): en memoria y copiado al
-  // teléfono. `propio` es el de esta pantalla; si es otro (o ninguno), aún no se ha decidido.
-  const enCurso = useWorkoutStore((s) => s.enCurso)
-  const reconciliado = useWorkoutStore((s) => s.reconciliado)
-  const propio = enCurso && exercise && enCurso.usuario_id === usuarioId && esElMismo(enCurso, exercise.id, rutinaIdRuta)
-    ? enCurso : null
-
-  const TOTAL_SERIES: number = propio?.total_series ?? location.state?.series ?? 4
-  const DESCANSO: number = propio?.descanso_s ?? location.state?.descanso ?? 90
-  const rirObjetivo: number[] = propio?.rir_objetivo ?? location.state?.rir_objetivo ?? []
-
-  const phase: Phase = propio?.fase ?? 'warmup'
-  const warmupIndex = propio?.aproximacion ?? 0
-  const descanso = propio?.descanso ?? null
-  const warmupResting = descanso?.tipo === 'aproximacion'
-  const restTimerActive = descanso !== null
-  const restSecondsLeft = useSegundosRestantes(descanso)
-  const currentSerie = propio ? serieActual(propio) : 1
-  const pesoSinDato = propio?.peso_sin_dato ?? false
-
   // Busca último log por nombre para compartir historial entre días
   const qNombre = useQuery({
     queryKey: ['ultimo-log-nombre', exercise?.nombre],
@@ -207,25 +184,69 @@ export default function EjercicioPage() {
     enabled: !!exercise?.nombre,
   })
   const restaurando = useIsRestoring()
-
-  // Series de este ejercicio que siguen en la cola del teléfono y son de antes de empezarlo
-  // (las de este ejercicio en curso nunca cuentan como «la última vez»).
-  const apertura = useRef(Date.now())
+  // Series de este ejercicio que siguen en la cola del teléfono y son de antes de empezarlo.
   const colaCargada = useColaStore((s) => s.cargada)
   const pendientes = useColaStore((s) => s.pendientes)
-  useEffect(() => { void refrescarCola() }, [])
-  const desde = propio?.iniciado_en ?? apertura.current
   const enColaPrevia = exercise
     ? pendientes.filter((p) => p.cuerpo.ejercicio_id === exercise.id && p.creada_en < desde).slice(-1)[0]
     : undefined
-
-  // Lo que se sabe ahora de «la última vez» (docs/arquitectura/lectura-offline.md, sección 6).
-  const ultimaVezViva = resolverUltimaVez({
+  return resolverUltimaVez({
     restaurando, colaCargada, enCola: enColaPrevia,
     porNombre: estadoConsulta(qNombre), porId: estadoConsulta(qUltimo),
   })
+}
+
+export default function EjercicioPage() {
+  const { id } = useParams<{ id: string }>()
+  const location = useLocation()
+  const navigate = useNavigate()
+  const usuarioId = useAuthStore((s) => (s.isAuthenticated ? s.user?.id : undefined))
+
+  const stateExercise = location.state?.exercise as Exercise | undefined
+  const { data: fetchedExercise } = useExercise(stateExercise ? null : Number(id))
+  const exercise = stateExercise ?? fetchedExercise
+  const rutinaIdRuta = location.state?.rutinaId
+  // Superserie (docs/arquitectura/superseries.md, 6): los demás ejercicios del par (D3: uno).
+  const superserieRuta = (location.state?.superserie as EstadoDeEjercicio[] | undefined)?.slice(0, 1)
+  const companeroRuta = superserieRuta?.[0]
+  /** ¿Es la foto la de esta pantalla? Sin `superserie` en la ruta, la de este ejercicio (sea suelto o en par). */
+  const esLaDeEstaPantalla = (f: EjercicioEnCurso, ej: Exercise) => superserieRuta
+    ? esLaMismaSuperserie(f, [ej.id, ...superserieRuta.map((s) => s.exercise.id)], rutinaIdRuta)
+    : esElMismo(f, ej.id, rutinaIdRuta)
+
+  const [guardando, setGuardando] = useState(false)
+
+  // El ejercicio en curso (docs/arquitectura/ejercicio-en-curso.md): en memoria y copiado al
+  // teléfono. `propio` es el de esta pantalla; si es otro (o ninguno), aún no se ha decidido.
+  const enCurso = useWorkoutStore((s) => s.enCurso)
+  const reconciliado = useWorkoutStore((s) => s.reconciliado)
+  const propio = enCurso && exercise && enCurso.usuario_id === usuarioId && esLaDeEstaPantalla(enCurso, exercise)
+    ? enCurso : null
+  // El ejercicio al que le toca: con uno solo, el de siempre.
+  const actual = propio ? ejercicioDelTurno(propio) : null
+  const enSuperserie = !!propio && esSuperserie(propio)
+  const ejercicioActual = actual?.ejercicio ?? exercise
+
+  const TOTAL_SERIES: number = actual?.total_series ?? location.state?.series ?? 4
+  const DESCANSO: number = actual?.descanso_s ?? location.state?.descanso ?? 90
+
+  const phase: Phase = actual?.fase ?? 'warmup'
+  const warmupIndex = actual?.aproximacion ?? 0
+  const descanso = propio?.descanso ?? null
+  const warmupResting = descanso?.tipo === 'aproximacion'
+  const restTimerActive = descanso !== null
+  const restSecondsLeft = useSegundosRestantes(descanso)
+  const currentSerie = actual ? serieActual(actual) : 1
+  const pesoSinDato = actual?.peso_sin_dato ?? false
+
+  // Las series de cada ejercicio en curso nunca cuentan como su «la última vez».
+  const apertura = useRef(Date.now())
+  useEffect(() => { void refrescarCola() }, [])
+  const ejerciciosPropios = propio ? ejerciciosDe(propio) : []
+  const ultimaVezViva = useUltimaVezViva(exercise, ejerciciosPropios[0]?.iniciado_en ?? apertura.current)
+  const ultimaVezCompanero = useUltimaVezViva(companeroRuta?.exercise, ejerciciosPropios[1]?.iniciado_en ?? apertura.current)
   // Con un ejercicio en curso, la congelada al empezar: la de la sesión anterior (5.3).
-  const ultimaVez: UltimaVez = propio ? propio.ultima_vez : ultimaVezViva
+  const ultimaVez: UltimaVez = actual ? actual.ultima_vez : ultimaVezViva
   const lastPeso = ultimaVez.tipo === 'dato' ? ultimaVez.peso : 0
 
   // Series de aproximación calculadas
@@ -235,9 +256,10 @@ export default function EjercicioPage() {
   }))
 
   const currentWarmup = warmupSets[warmupIndex] ?? warmupSets[warmupSets.length - 1]
-  const currentSet = propio?.series.find((s) => s.serieNum === currentSerie)
-  const completedCount = propio?.series.filter((s) => s.completada).length ?? 0
-  const allDone = completedCount >= TOTAL_SERIES
+  const currentSet = actual?.series.find((s) => s.serieNum === currentSerie)
+  const completedCount = actual ? seriesHechas(actual) : 0
+  // Con superserie, cuando están hechas las de todos (D10).
+  const allDone = propio ? todoHecho(propio) : false
 
   // Al entrar: se retoma el de esta pantalla (memoria o teléfono) o, si no hay, se empieza de cero
   // en cuanto se sabe «la última vez». Antes de pintar, para no enseñar la serie 1 un instante.
@@ -246,15 +268,23 @@ export default function EjercicioPage() {
     if (!exercise || usuarioId === undefined || iniciado.current) return
     const st = useWorkoutStore.getState()
     const f = st.cargar(usuarioId)
-    if (f && esElMismo(f, exercise.id, rutinaIdRuta) && !caducado(f)) { iniciado.current = true; return }
+    if (f && esLaDeEstaPantalla(f, exercise) && !caducado(f)) { iniciado.current = true; return }
     if (ultimaVezViva.tipo === 'cargando') return
+    // Superserie: se espera también a «la última vez» del compañero (riesgos, sección 8).
+    if (companeroRuta && ultimaVezCompanero.tipo === 'cargando') return
     iniciado.current = true
     st.empezar({
       usuarioId, rutinaId: rutinaIdRuta, ejercicio: exercise,
       totalSeries: location.state?.series ?? 4, descansoS: location.state?.descanso ?? 90,
       rirObjetivo: location.state?.rir_objetivo ?? [], ultimaVez: ultimaVezViva,
+      ...(companeroRuta && ultimaVezCompanero.tipo !== 'cargando' ? {
+        superserie: [{
+          ejercicio: companeroRuta.exercise, totalSeries: companeroRuta.series ?? 4, descansoS: companeroRuta.descanso ?? 90,
+          rirObjetivo: companeroRuta.rir_objetivo ?? [], ultimaVez: ultimaVezCompanero,
+        }],
+      } : {}),
     })
-  }, [exercise, usuarioId, ultimaVezViva.tipo])
+  }, [exercise, usuarioId, ultimaVezViva.tipo, ultimaVezCompanero.tipo])
 
   // Restaurado del teléfono: se cruza con la cola (6.1).
   useEffect(() => {
@@ -275,6 +305,12 @@ export default function EjercicioPage() {
   useEffect(() => {
     if (propio?.peso_sin_dato && ultimaVezViva.tipo === 'dato') useWorkoutStore.getState().aplicarDato(ultimaVezViva)
   }, [propio?.peso_sin_dato, ultimaVezViva.tipo, ultimaVezViva.tipo === 'dato' ? ultimaVezViva.peso : null])
+  // Lo mismo con el compañero de la superserie.
+  const companeroSinDato = ejerciciosPropios[1]?.peso_sin_dato
+  const datoCompanero = ultimaVezCompanero.tipo === 'dato' ? ultimaVezCompanero : null
+  useEffect(() => {
+    if (companeroSinDato && datoCompanero) useWorkoutStore.getState().aplicarDato(datoCompanero, 1)
+  }, [companeroSinDato, datoCompanero])
 
   /** Al elegir el peso a mano cuando no había dato: se aplica también a las series que faltan. */
   const cambiarPeso = (v: number) => {
@@ -282,8 +318,11 @@ export default function EjercicioPage() {
     else useWorkoutStore.getState().actualizarSerie(currentSerie, { peso: v })
   }
 
+  // Con superserie se marcan los dos (D11).
   const volverALaRutina = (completado: boolean) =>
-    navigate(`/rutinas/${propio?.rutina_id || rutinaIdRuta}`, completado ? { state: { ejercicioCompletado: exercise?.id }, replace: true } : { replace: true })
+    navigate(`/rutinas/${propio?.rutina_id || rutinaIdRuta}`, completado
+      ? { state: { ejercicioCompletado: propio && enSuperserie ? idsDe(propio) : exercise?.id }, replace: true }
+      : { replace: true })
 
   /** Fin (o «Saltar») del descanso. Tras el de la última serie, de vuelta a la rutina. */
   const terminarDescanso = () => {
@@ -308,13 +347,15 @@ export default function EjercicioPage() {
   // La serie se guarda primero en la copia del ejercicio en curso y, en el mismo paso, en la cola
   // del teléfono con el mismo id_cliente (ejercicio-en-curso.md 6.1); se envía en segundo plano.
   const handleCompleteSet = async () => {
-    if (!propio || !currentSet || !exercise || guardando) return
+    if (!propio || !actual || !currentSet || !exercise || guardando) return
     if (pesoSinDato) {
       toast('Indica el peso de la serie: sin conexión no hay datos guardados de este ejercicio.', { icon: '⚖️', id: 'peso-sin-dato' })
       return
     }
+    // La serie es del ejercicio del turno; lleva su propio descanso (D9).
+    const ej = actual.ejercicio
     const datos = {
-      ejercicio_id: exercise.id,
+      ejercicio_id: ej.id,
       series: 1,
       repeticiones: String(currentSet.repeticiones),
       rir: currentSet.rir,
@@ -323,10 +364,10 @@ export default function EjercicioPage() {
     }
     const cuerpo = cuerpoSerie(datos)
     const idCliente = cuerpo.id_cliente
-    useWorkoutStore.getState().marcarSerie(currentSet.serieNum, cuerpo, exercise.nombre) // copia escrita ya
+    useWorkoutStore.getState().marcarSerie(currentSet.serieNum, cuerpo, ej.nombre) // copia escrita ya
     setGuardando(true)
     try {
-      await registrarSerie(exercise.nombre, datos, cuerpo)
+      await registrarSerie(ej.nombre, datos, cuerpo)
     } catch {
       // Ni el teléfono ni el servidor pudieron guardarla: no se marca como hecha.
       useWorkoutStore.getState().deshacerSerie(idCliente)
@@ -338,9 +379,11 @@ export default function EjercicioPage() {
     useWorkoutStore.getState().confirmarRegistro(idCliente)
 
     // Aviso: si el servidor confirma enseguida, como antes; si no, queda guardada en el teléfono.
+    // En una superserie las series van seguidas: cada aviso sustituye al anterior (riesgos, 8).
+    const unico = enSuperserie ? { id: 'serie-superserie' } : {}
     setTimeout(() => {
-      if (estadoDeSerie(idCliente, useColaStore.getState()) === 'sincronizada') toast.success('¡Serie registrada! 💪')
-      else toast('Serie guardada en el teléfono · se sincronizará sola', { icon: '📱' })
+      if (estadoDeSerie(idCliente, useColaStore.getState()) === 'sincronizada') toast.success('¡Serie registrada! 💪', unico)
+      else toast('Serie guardada en el teléfono · se sincronizará sola', { icon: '📱', ...unico })
     }, AVISO_MS)
   }
 
@@ -363,7 +406,31 @@ export default function EjercicioPage() {
         >
           <ChevronLeft size={16} /> Volver
         </button>
-        <h1 className="font-display text-4xl text-dorfin-text">{exercise.nombre.toUpperCase()}</h1>
+        <h1 className="font-display text-4xl text-dorfin-text">{(ejercicioActual ?? exercise).nombre.toUpperCase()}</h1>
+
+        {/* Superserie: a quién le toca y quién está en espera (superseries.md, 3 y 6.1) */}
+        {propio && enSuperserie && (
+          <div data-testid="superserie" className="mt-3 rounded-xl border border-dorfin-purple/60 bg-dorfin-surface px-3 py-2">
+            <p className="text-dorfin-muted text-xs font-medium tracking-widest uppercase mb-1 flex items-center gap-1.5">
+              <Repeat size={12} aria-hidden="true" />
+              {ejerciciosPropios.every((e) => e.fase === 'workout') ? `Superserie · Ronda ${propio.ronda}` : 'Superserie · aproximaciones'}
+            </p>
+            <ul className="space-y-0.5">
+              {ejerciciosPropios.map((e, i) => {
+                const estado = !tieneSeries(e) ? 'hecho' : i === propio.turno ? 'le toca' : 'en espera'
+                return (
+                  <li key={e.ejercicio.id} data-testid={`superserie-${e.ejercicio.id}`}
+                    className={`flex items-center justify-between gap-2 text-sm ${i === propio.turno ? 'text-dorfin-text font-semibold' : 'text-dorfin-muted'}`}>
+                    <span className="min-w-0 truncate">{e.ejercicio.nombre} · {estado}</span>
+                    <span className="shrink-0 text-xs">
+                      {e.fase === 'warmup' ? 'aproximación' : `${tieneSeries(e) ? serieActual(e) : seriesHechas(e)} de ${e.total_series}`}
+                    </span>
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        )}
 
         {/* Indicador de fase */}
         <div className="flex items-center gap-2 mt-2 mb-1">
@@ -543,7 +610,9 @@ export default function EjercicioPage() {
               className="card p-8 text-center border-dorfin-green/40">
               <p className="text-5xl mb-3">🎉</p>
               <h3 className="font-display text-3xl text-dorfin-green mb-2">¡COMPLETADO!</h3>
-              <p className="text-dorfin-muted text-sm mb-6">{TOTAL_SERIES} series de {exercise.nombre}</p>
+              <p className="text-dorfin-muted text-sm mb-6">
+                {propio && enSuperserie ? `Superserie ${nombresDe(propio)}` : `${TOTAL_SERIES} series de ${exercise.nombre}`}
+              </p>
               <button
                 onClick={() => volverALaRutina(true)}
                 className="btn-primary w-full">
@@ -563,6 +632,14 @@ export default function EjercicioPage() {
             }
           </motion.button>
         )}
+
+        {/* 6.1: el del turno queda en espera (máquina ocupada) sin perder su serie */}
+        {propio && !allDone && puedeSaltarTurno(propio) && (
+          <button onClick={() => useWorkoutStore.getState().saltarTurno()}
+            className="w-full flex items-center justify-center gap-2 text-dorfin-muted text-sm py-3 min-h-11 hover:text-dorfin-text transition-colors">
+            <SkipForward size={16} aria-hidden="true" /> Saltar turno
+          </button>
+        )}
       </div>
 
       {/* Timer — diferente label según fase */}
@@ -570,7 +647,7 @@ export default function EjercicioPage() {
         {restTimerActive && (
           <TemporizadorDescanso
             seconds={restSecondsLeft}
-            label={phase === 'warmup' ? 'Descanso aproximación' : 'Descanso'}
+            label={phase === 'warmup' ? 'Descanso aproximación' : enSuperserie ? 'Descanso de la ronda' : 'Descanso'}
             onStop={terminarDescanso}
           />
         )}

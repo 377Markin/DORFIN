@@ -13,13 +13,22 @@ import { Dumbbell } from 'lucide-react'
 import { useAuthStore } from '@/lib/stores/authStore'
 import { useWorkoutStore } from '@/lib/stores/workoutStore'
 import {
-  caducado, estadoDeRuta, serieActual, seriesHechas, type EjercicioEnCurso,
+  caducado, ejercicioDelTurno, estadoDeRuta, serieActual, seriesHechas, type EjercicioEnCurso,
 } from '@/lib/ejercicioEnCurso'
+import { esSuperserie, nombresDe, seriesHechasDeTodos } from '@/lib/superserie'
 
 const useUsuarioActivo = () => useAuthStore((s) => (s.isAuthenticated ? s.user?.id : undefined))
 
-const dondeVa = (f: EjercicioEnCurso) =>
-  f.fase === 'warmup' ? `aproximación ${f.aproximacion + 1}` : `serie ${serieActual(f)} de ${f.total_series}`
+const dondeVa = (f: EjercicioEnCurso) => {
+  if (esSuperserie(f)) {
+    const t = ejercicioDelTurno(f)
+    return t.fase === 'warmup' ? `aproximación de ${t.ejercicio.nombre}` : `ronda ${f.ronda} · le toca ${t.ejercicio.nombre}`
+  }
+  return f.fase === 'warmup' ? `aproximación ${f.aproximacion + 1}` : `serie ${serieActual(f)} de ${f.total_series}`
+}
+
+/** Superserie: «sin terminar», nunca «a medias» (D4 de superseries.md). */
+const nombreDe = (f: EjercicioEnCurso) => (esSuperserie(f) ? `la superserie ${nombresDe(f)}` : f.ejercicio.nombre)
 
 export function ReanudarAlAbrir() {
   const usuarioId = useUsuarioActivo()
@@ -35,15 +44,17 @@ export function ReanudarAlAbrir() {
     if (!f) return
     if (caducado(f)) {
       st.descartar(usuarioId)
-      const hechas = seriesHechas(f)
+      const hechas = seriesHechasDeTodos(f)
       if (hechas > 0) {
-        toast(`${f.ejercicio.nombre} quedó a medias (${hechas} de ${f.total_series} series guardadas)`, { icon: '📋', id: 'ejercicio-caducado' })
+        toast(esSuperserie(f)
+          ? `La superserie ${nombresDe(f)} quedó sin terminar (${hechas} series guardadas)`
+          : `${f.ejercicio.nombre} quedó a medias (${hechas} de ${f.total_series} series guardadas)`, { icon: '📋', id: 'ejercicio-caducado' })
       }
       return
     }
     if (f.en_pantalla && f.tocado && !pathname.startsWith('/ejercicio/')) {
       navigate(`/ejercicio/${f.ejercicio.id}`, { replace: true, state: estadoDeRuta(f) })
-      toast(`Retomando ${f.ejercicio.nombre} · ${dondeVa(f)}`, { icon: '🏋️', id: 'retomando' })
+      toast(`Retomando ${nombreDe(f)} · ${dondeVa(f)}`, { icon: '🏋️', id: 'retomando' })
     }
   }, [usuarioId])
 
@@ -67,7 +78,9 @@ export function TarjetaEjercicioAMedias({ rutinaId }: { rutinaId?: string | numb
     <div className="card p-4 border-dorfin-green/40 flex items-center gap-3" data-testid="ejercicio-a-medias">
       <Dumbbell size={20} className="text-dorfin-green shrink-0" aria-hidden="true" />
       <p className="flex-1 min-w-0 text-dorfin-text text-sm">
-        {`${f.ejercicio.nombre} a medias · ${seriesHechas(f)} de ${f.total_series} series`}
+        {esSuperserie(f)
+          ? `Superserie ${nombresDe(f)} sin terminar · ronda ${f.ronda} · ${seriesHechasDeTodos(f)} series hechas`
+          : `${f.ejercicio.nombre} a medias · ${seriesHechas(f)} de ${f.total_series} series`}
       </p>
       <button
         onClick={() => useWorkoutStore.getState().descartar(f.usuario_id)}
