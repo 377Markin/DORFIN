@@ -403,11 +403,11 @@ export default function RutinaDetailPage() {
               // Con quién puede ir en superserie: los demás que no están hechos.
               const conQuienPuedeIr = ejercicios.filter((o) => o.id !== ej.id && !(rutinaHecha || completados.includes(o.id)))
               return (
-                <div key={ej.id} className="space-y-3">
                 // Sin desplazamiento horizontal ni transition-all: framer-motion anima la entrada
                 // (opacidad y 6 px en vertical) y el CSS solo los colores al marcar «hecho».
                 // Con x y transition-all las tarjetas se veían en escalera y de anchos distintos
                 // (docs/arquitectura/visibilidad-movil.md, 2.4).
+                <div key={ej.id} className="space-y-3">
                 <motion.div
                   key={ej.id}
                   data-testid={`ejercicio-${ej.id}`}
